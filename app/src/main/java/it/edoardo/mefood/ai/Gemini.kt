@@ -85,14 +85,30 @@ object Gemini {
             val m = arr.getJSONObject(i)
             val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
             val name = m.optString("name").removePrefix("models/")
+            val excluded = listOf("tts", "image", "live", "embedding", "robotics", "omni", "audio", "transcribe", "translate", "computer")
             val usable = methods.contains("generateContent") &&
                 name.startsWith("gemini") &&
-                !name.contains("tts") && !name.contains("image") &&
-                !name.contains("live") && !name.contains("embedding")
+                excluded.none { name.contains(it) }
             if (usable) out += name
         }
-        out.sortedWith(compareByDescending<String> { it.contains("latest") }.thenByDescending { it })
+        // Prima gli alias "latest", poi i modelli Flash per versione (più recente in alto), Pro e Lite in fondo.
+        out.distinct().sortedWith(
+            compareBy<String>(
+                { if (it.contains("latest")) 0 else 1 },
+                { if (it.contains("preview") || it.contains("exp")) 1 else 0 },
+                {
+                    when {
+                        it.contains("flash") && !it.contains("lite") -> 0
+                        it.contains("lite") -> 2
+                        else -> 1
+                    }
+                },
+            ).thenByDescending { versionOf(it) },
+        )
     }
+
+    private fun versionOf(name: String): Double =
+        Regex("""gemini-(\d+(?:\.\d+)?)""").find(name)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
 
     private fun request(method: String, url: String, apiKey: String, body: String?): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {

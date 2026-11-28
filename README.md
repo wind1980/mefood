@@ -28,6 +28,7 @@ Ogni modifica su `main` viene compilata da GitHub Actions e pubblicata come nuov
 - **Esporta CSV**: una riga per alimento, si apre in Excel o Google Fogli.
 
 ## Versioni
+- **0.1.1** – lista dei modelli più pulita: prima i Flash più recenti, esclusi quelli non adatti.
 - **0.1.0** – prima versione: analisi foto con Gemini, diario giornaliero, storico con grafico,
   obiettivi, backup zip e CSV.
 
