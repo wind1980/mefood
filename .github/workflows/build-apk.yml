@@ -1,0 +1,55 @@
+name: Compila APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # L'SDK Android è già installato sui server di GitHub: si aggiungono solo i pezzi mancanti.
+      - name: Installa SDK 35
+        run: |
+          SDKM="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | sort -V | tail -1)/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0" > /dev/null
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Compila
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Prepara APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk MeFood.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeFood-apk
+          path: MeFood.apk
+
+      # Ogni compilazione riuscita su main diventa una release:
+      # dal telefono si scarica sempre l'ultima da .../releases/latest/download/MeFood.apk
+      - name: Pubblica release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: MeFood – build ${{ github.run_number }}
+          body: Compilata dal commit ${{ github.sha }}
+          files: MeFood.apk
+          make_latest: true

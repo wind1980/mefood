@@ -1,0 +1,169 @@
+package it.edoardo.mefood.ui
+
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import it.edoardo.mefood.data.fmt0
+import it.edoardo.mefood.ui.theme.Green
+import it.edoardo.mefood.ui.theme.NumberStyle
+
+/** Anello animato delle calorie, pensato per stare sul fondo verde dell'intestazione. */
+@Composable
+fun CalorieRing(consumed: Double, goal: Int, modifier: Modifier = Modifier, size: Dp = 180.dp) {
+    var started by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { started = true }
+    val target = if (goal > 0) (consumed / goal).toFloat() else 0f
+    val progress by animateFloatAsState(
+        targetValue = if (started) target.coerceIn(0f, 1.5f) else 0f,
+        animationSpec = tween(1100, easing = FastOutSlowInEasing),
+        label = "ring",
+    )
+    val shownKcal by animateFloatAsState(
+        targetValue = if (started) consumed.toFloat() else 0f,
+        animationSpec = tween(1100, easing = FastOutSlowInEasing),
+        label = "kcal",
+    )
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 16.dp.toPx()
+            val inset = stroke / 2
+            val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
+            drawArc(
+                color = Color.White.copy(alpha = 0.22f),
+                startAngle = 135f, sweepAngle = 270f, useCenter = false,
+                topLeft = Offset(inset, inset), size = arcSize,
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+            drawArc(
+                color = if (progress > 1f) Green.Lime else Color.White,
+                startAngle = 135f, sweepAngle = 270f * progress.coerceAtMost(1f), useCenter = false,
+                topLeft = Offset(inset, inset), size = arcSize,
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(shownKcal.toDouble().fmt0(), style = NumberStyle, color = Color.White)
+            Text("di $goal kcal", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f))
+            val left = goal - consumed
+            Text(
+                if (left >= 0) "${left.fmt0()} rimaste" else "${(-left).fmt0()} oltre",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (left >= 0) Green.Mint else Green.Lime,
+            )
+        }
+    }
+}
+
+/** Barra di avanzamento animata per un nutriente. */
+@Composable
+fun NutrientBar(label: String, value: Double, goal: Int, color: Color, unit: String = "g", modifier: Modifier = Modifier) {
+    val p by animateFloatAsState(
+        targetValue = if (goal > 0) (value / goal).toFloat().coerceIn(0f, 1f) else 0f,
+        animationSpec = tween(900, easing = FastOutSlowInEasing),
+        label = "bar",
+    )
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                "${value.fmt0()} / $goal $unit",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+                .clip(RoundedCornerShape(50))
+                .background(color.copy(alpha = 0.15f)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(p)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(color),
+            )
+        }
+    }
+}
+
+/** Pastiglia colorata con icona, per valori compatti. */
+@Composable
+fun StatPill(icon: ImageVector, text: String, color: Color, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.12f))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = color, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Icona che pulsa durante l'analisi AI. */
+@Composable
+fun PulsingIcon(icon: ImageVector, modifier: Modifier = Modifier) {
+    val t = rememberInfiniteTransition(label = "pulse")
+    val s by t.animateFloat(
+        initialValue = 0.85f, targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "scale",
+    )
+    Box(
+        modifier
+            .size(72.dp)
+            .scale(s)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+    }
+}

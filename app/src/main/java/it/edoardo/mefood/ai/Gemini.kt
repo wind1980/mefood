@@ -1,0 +1,190 @@
+package it.edoardo.mefood.ai
+
+import android.util.Base64
+import it.edoardo.mefood.data.FoodItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class Analysis(
+    val title: String,
+    val items: List<FoodItem>,
+    val confidence: String,
+    val comment: String,
+)
+
+class AiException(message: String) : Exception(message)
+
+/**
+ * Client minimo per le API Gemini (REST, nessuna libreria esterna).
+ * La parte AI è isolata qui: per usare un altro fornitore basta aggiungere un client con la stessa funzione `analyze`.
+ */
+object Gemini {
+    private const val BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+    private val PROMPT = """
+        Sei un nutrizionista esperto di cucina italiana. Analizza il pasto (foto e/o descrizione dell'utente).
+        Individua ogni alimento visibile o descritto e stima i grammi effettivamente presenti nella porzione.
+        Considera anche condimenti probabili (olio, burro, sughi, zucchero) come alimenti separati quando sono plausibili.
+        Per ogni alimento fornisci i valori nutrizionali PER 100 GRAMMI, usando valori tipici di riferimento
+        (tabelle CREA per i cibi italiani, USDA per gli altri). Le fibre devono essere la fibra alimentare totale.
+        Se la descrizione dell'utente contraddice la foto, dai priorità alla descrizione.
+        Rispondi SOLO con un oggetto JSON con questa struttura, senza testo aggiuntivo:
+        {
+          "piatto": "nome breve del pasto in italiano",
+          "alimenti": [
+            {"nome": "...", "grammi": 0, "kcal_100g": 0, "proteine_100g": 0, "carboidrati_100g": 0,
+             "zuccheri_100g": 0, "grassi_100g": 0, "fibre_100g": 0}
+          ],
+          "affidabilita": "alta" | "media" | "bassa",
+          "commento": "una frase breve su cosa è incerto nella stima"
+        }
+        Se nella foto non c'è cibo, restituisci "alimenti": [] e spiegalo nel commento.
+    """.trimIndent()
+
+    suspend fun analyze(apiKey: String, model: String, jpeg: ByteArray?, note: String): Analysis =
+        withContext(Dispatchers.IO) {
+            if (apiKey.isBlank()) throw AiException("Manca la chiave API: inseriscila nelle Impostazioni.")
+            val parts = JSONArray()
+            parts.put(JSONObject().put("text", PROMPT))
+            if (note.isNotBlank()) parts.put(JSONObject().put("text", "Descrizione dell'utente: $note"))
+            if (jpeg != null) {
+                parts.put(
+                    JSONObject().put(
+                        "inline_data",
+                        JSONObject()
+                            .put("mime_type", "image/jpeg")
+                            .put("data", Base64.encodeToString(jpeg, Base64.NO_WRAP)),
+                    ),
+                )
+            }
+            val body = JSONObject()
+                .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+                .put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("temperature", 0.2)
+                        .put("responseMimeType", "application/json"),
+                )
+
+            val response = request("POST", "$BASE/models/${model.trim()}:generateContent", apiKey, body.toString())
+            val text = extractText(JSONObject(response))
+            parse(text)
+        }
+
+    /** Elenca i modelli disponibili per la chiave, per sceglierne uno nelle impostazioni. */
+    suspend fun listModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) throw AiException("Inserisci prima la chiave API.")
+        val json = JSONObject(request("GET", "$BASE/models?pageSize=200", apiKey, null))
+        val arr = json.optJSONArray("models") ?: JSONArray()
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val m = arr.getJSONObject(i)
+            val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
+            val name = m.optString("name").removePrefix("models/")
+            val usable = methods.contains("generateContent") &&
+                name.startsWith("gemini") &&
+                !name.contains("tts") && !name.contains("image") &&
+                !name.contains("live") && !name.contains("embedding")
+            if (usable) out += name
+        }
+        out.sortedWith(compareByDescending<String> { it.contains("latest") }.thenByDescending { it })
+    }
+
+    private fun request(method: String, url: String, apiKey: String, body: String?): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 20_000
+            readTimeout = 90_000
+            setRequestProperty("x-goog-api-key", apiKey.trim())
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            if (body != null) doOutput = true
+        }
+        try {
+            if (body != null) conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code !in 200..299) {
+                val msg = runCatching { JSONObject(text).getJSONObject("error").getString("message") }
+                    .getOrDefault(text.take(300))
+                throw AiException(
+                    when (code) {
+                        400, 403 -> "Chiave API non valida o non autorizzata ($code): $msg"
+                        404 -> "Modello \"${url.substringAfter("/models/").substringBefore(":")}\" non trovato: sceglilo nelle Impostazioni."
+                        429 -> "Limite di richieste raggiunto, riprova tra poco."
+                        else -> "Errore $code: $msg"
+                    },
+                )
+            }
+            return text
+        } catch (e: AiException) {
+            throw e
+        } catch (e: Exception) {
+            throw AiException("Connessione non riuscita: ${e.message ?: e.javaClass.simpleName}")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun extractText(json: JSONObject): String {
+        val candidates = json.optJSONArray("candidates")
+        if (candidates == null || candidates.length() == 0) {
+            val reason = json.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
+            throw AiException("Nessuna risposta dall'AI${if (reason.isNotBlank()) " ($reason)" else ""}.")
+        }
+        val parts = candidates.getJSONObject(0).optJSONObject("content")?.optJSONArray("parts")
+            ?: throw AiException("Risposta vuota dall'AI.")
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val p = parts.getJSONObject(i)
+            if (p.optBoolean("thought", false)) continue
+            sb.append(p.optString("text"))
+        }
+        return sb.toString()
+    }
+
+    private fun parse(raw: String): Analysis {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        if (start < 0 || end <= start) throw AiException("Risposta dell'AI non leggibile.")
+        val o = try {
+            JSONObject(raw.substring(start, end + 1))
+        } catch (e: Exception) {
+            throw AiException("Risposta dell'AI non leggibile.")
+        }
+        val arr = o.optJSONArray("alimenti") ?: JSONArray()
+        val items = (0 until arr.length()).map { i ->
+            val a = arr.getJSONObject(i)
+            FoodItem(
+                id = -(i + 1).toLong(),
+                name = a.optString("nome", "Alimento").ifBlank { "Alimento" },
+                grams = a.num("grammi"),
+                kcal100 = a.num("kcal_100g"),
+                protein100 = a.num("proteine_100g"),
+                carbs100 = a.num("carboidrati_100g"),
+                sugar100 = a.num("zuccheri_100g"),
+                fat100 = a.num("grassi_100g"),
+                fiber100 = a.num("fibre_100g"),
+            )
+        }
+        return Analysis(
+            title = o.optString("piatto", "Pasto").ifBlank { "Pasto" },
+            items = items,
+            confidence = o.optString("affidabilita", "media"),
+            comment = o.optString("commento", ""),
+        )
+    }
+
+    private fun JSONObject.num(key: String): Double {
+        val v = opt(key)
+        return when (v) {
+            is Number -> v.toDouble()
+            is String -> v.replace(",", ".").filter { it.isDigit() || it == '.' }.toDoubleOrNull() ?: 0.0
+            else -> 0.0
+        }.coerceAtLeast(0.0)
+    }
+}

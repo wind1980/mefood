@@ -1,0 +1,456 @@
+package it.edoardo.mefood.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import it.edoardo.mefood.data.FoodItem
+import it.edoardo.mefood.data.MealType
+import it.edoardo.mefood.data.fmt0
+import it.edoardo.mefood.data.fmt1
+import it.edoardo.mefood.data.totals
+import it.edoardo.mefood.ui.theme.Green
+import it.edoardo.mefood.ui.theme.NumberStyle
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
+    val d by vm.draft.collectAsStateWithLifecycle()
+    var showAdd by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    val close = {
+        vm.discardDraft()
+        onClose()
+    }
+    BackHandler { close() }
+
+    Scaffold(
+        containerColor = Color.White,
+        topBar = {
+            TopAppBar(
+                title = { Text(if (d.mealId == 0L) "Nuovo pasto" else "Modifica pasto") },
+                navigationIcon = {
+                    IconButton(onClick = close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Indietro") }
+                },
+                actions = {
+                    if (d.mealId != 0L) {
+                        IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.Delete, "Elimina") }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+            )
+        },
+        bottomBar = {
+            AnimatedVisibility(visible = d.items.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
+                Box(Modifier.background(Color.White).navigationBarsPadding().padding(16.dp)) {
+                    Button(
+                        onClick = { vm.saveDraft { onClose() } },
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        enabled = !d.analyzing,
+                    ) {
+                        Icon(Icons.Rounded.Check, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Salva pasto · ${d.items.totals().kcal.fmt0()} kcal")
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        LazyColumn(
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp,
+                top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Foto
+            if (d.photoPath != null || d.loadingPhoto) {
+                item {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(240.dp)
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (d.photoPath != null) {
+                            AsyncImage(
+                                model = File(d.photoPath!!),
+                                contentDescription = "Foto del pasto",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(240.dp),
+                            )
+                        } else {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
+            }
+
+            // Tipo di pasto
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(MealType.entries) { t ->
+                        FilterChip(
+                            selected = d.mealType == t,
+                            onClick = { vm.setMealType(t) },
+                            label = { Text(t.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = Color.White,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            // Descrizione e analisi
+            item {
+                OutlinedTextField(
+                    value = d.note,
+                    onValueChange = vm::setNote,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(if (d.photoPath == null) "Cosa hai mangiato?" else "Dettagli per l'AI (facoltativo)") },
+                    placeholder = { Text("es. pasta al pomodoro, porzione abbondante, con parmigiano") },
+                    minLines = 2,
+                    shape = MaterialTheme.shapes.medium,
+                )
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(
+                    onClick = vm::analyze,
+                    enabled = !d.analyzing && !d.loadingPhoto,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (d.analyzed) "Rianalizza con l'AI" else "Analizza con l'AI")
+                }
+            }
+
+            // Stato: analisi in corso / errore
+            item {
+                AnimatedContent(
+                    targetState = when {
+                        d.analyzing -> 1
+                        d.error != null -> 2
+                        else -> 0
+                    },
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "stato",
+                ) { state ->
+                    when (state) {
+                        1 -> Column(
+                            Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            PulsingIcon(Icons.Rounded.AutoAwesome)
+                            Spacer(Modifier.height(12.dp))
+                            Text("Sto analizzando il piatto…", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Riconosco gli alimenti e stimo le porzioni",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        2 -> Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF4F2)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
+                                Spacer(Modifier.width(10.dp))
+                                Text(d.error ?: "", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        else -> Spacer(Modifier.height(0.dp))
+                    }
+                }
+            }
+
+            if (d.items.isNotEmpty() && !d.analyzing) {
+                item { SummaryCard(d.title, d.items, d.confidence, d.aiComment, vm::setTitle) }
+                items(d.items, key = { it.id }) { item ->
+                    Box(Modifier.animateItem()) {
+                        ItemCard(
+                            item = item,
+                            onGrams = { g -> vm.setGrams(item.id, g) },
+                            onRemove = { vm.removeItem(item.id) },
+                        )
+                    }
+                }
+            }
+
+            if (d.analyzed || d.items.isNotEmpty()) {
+                item {
+                    TextButton(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.Add, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Aggiungi alimento a mano")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAdd) {
+        AddItemDialog(onDismiss = { showAdd = false }, onAdd = { vm.addItem(it); showAdd = false })
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Eliminare il pasto?") },
+            text = { Text("Il pasto e la sua foto verranno cancellati.") },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; vm.deleteDraftMeal { onClose() } }) { Text("Elimina") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Annulla") } },
+        )
+    }
+}
+
+@Composable
+private fun SummaryCard(
+    title: String,
+    items: List<FoodItem>,
+    confidence: String,
+    comment: String,
+    onTitle: (String) -> Unit,
+) {
+    val t = items.totals()
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.large)
+                .background(Green.headerBrush)
+                .padding(18.dp),
+        ) {
+            OutlinedTextField(
+                value = title,
+                onValueChange = onTitle,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Nome del pasto", color = Color.White.copy(alpha = 0.8f)) },
+                textStyle = MaterialTheme.typography.titleMedium.copy(color = Color.White),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.White,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.5f),
+                    cursorColor = Color.White,
+                ),
+                shape = MaterialTheme.shapes.medium,
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(t.kcal.fmt0(), style = NumberStyle, color = Color.White)
+                Spacer(Modifier.width(6.dp))
+                Text("kcal", style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(bottom = 8.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Macro("Proteine", t.protein)
+                Macro("Carbo", t.carbs)
+                Macro("Grassi", t.fat)
+                Macro("Fibre", t.fiber)
+            }
+            if (confidence.isNotBlank()) {
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Verified, null, tint = Green.Mint, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "Affidabilità $confidence" + if (comment.isNotBlank()) " · $comment" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.9f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Macro(label: String, grams: Double) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("${grams.fmt1()} g", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f))
+    }
+}
+
+private fun Double.gramsText(): String = if (this % 1.0 == 0.0) this.toLong().toString() else this.fmt1()
+
+@Composable
+private fun ItemCard(item: FoodItem, onGrams: (Double) -> Unit, onRemove: () -> Unit) {
+    val t = item.totals()
+    var text by remember(item.id, item.grams) { mutableStateOf(item.grams.gramsText()) }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(item.name, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${t.kcal.fmt0()} kcal · P ${t.protein.fmt1()} · C ${t.carbs.fmt1()} · G ${t.fat.fmt1()} · Fibre ${t.fiber.fmt1()} g",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onRemove) {
+                    Icon(Icons.Rounded.Close, "Rimuovi", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalIconButton(onClick = { onGrams((item.grams - 10).coerceAtLeast(0.0)) }) {
+                    Icon(Icons.Rounded.Remove, "Meno 10 g")
+                }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { v ->
+                        text = v
+                        v.replace(",", ".").toDoubleOrNull()?.let(onGrams)
+                    },
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    singleLine = true,
+                    suffix = { Text("g") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = MaterialTheme.shapes.small,
+                )
+                FilledTonalIconButton(onClick = { onGrams(item.grams + 10) }) {
+                    Icon(Icons.Rounded.Add, "Più 10 g")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddItemDialog(onDismiss: () -> Unit, onAdd: (FoodItem) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var grams by remember { mutableStateOf("100") }
+    var kcal by remember { mutableStateOf("") }
+    var prot by remember { mutableStateOf("") }
+    var carb by remember { mutableStateOf("") }
+    var fat by remember { mutableStateOf("") }
+    var fib by remember { mutableStateOf("") }
+    fun String.num() = replace(",", ".").toDoubleOrNull() ?: 0.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Aggiungi alimento") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Nome") }, singleLine = true)
+                NumField("Grammi", grams) { grams = it }
+                Text("Valori per 100 g (dall'etichetta)", style = MaterialTheme.typography.labelMedium)
+                NumField("Kcal", kcal) { kcal = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumField("Proteine", prot, Modifier.weight(1f)) { prot = it }
+                    NumField("Carbo", carb, Modifier.weight(1f)) { carb = it }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumField("Grassi", fat, Modifier.weight(1f)) { fat = it }
+                    NumField("Fibre", fib, Modifier.weight(1f)) { fib = it }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank(),
+                onClick = {
+                    onAdd(
+                        FoodItem(
+                            name = name.trim(), grams = grams.num(), kcal100 = kcal.num(),
+                            protein100 = prot.num(), carbs100 = carb.num(), sugar100 = 0.0,
+                            fat100 = fat.num(), fiber100 = fib.num(),
+                        ),
+                    )
+                },
+            ) { Text("Aggiungi") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annulla") } },
+    )
+}
+
+@Composable
+private fun NumField(label: String, value: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        modifier = modifier,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+    )
+}
