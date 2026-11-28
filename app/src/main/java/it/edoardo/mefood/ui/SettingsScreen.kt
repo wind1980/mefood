@@ -267,7 +267,7 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues) {
         }
 
         Text(
-            "MeFood 0.2.0 · le stime dell'AI sono indicative",
+            "MeFood 0.2.1 · le stime dell'AI sono indicative",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally),

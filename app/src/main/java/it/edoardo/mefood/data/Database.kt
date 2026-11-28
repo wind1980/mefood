@@ -105,6 +105,9 @@ abstract class MealDao {
     @Query("DELETE FROM meals")
     abstract suspend fun deleteAllMeals()
 
+    @Query("UPDATE meals SET isFree = :free WHERE id = :id")
+    abstract suspend fun setFree(id: Long, free: Boolean)
+
     @Query("SELECT id, timestamp FROM meals WHERE isFree = 1 ORDER BY timestamp")
     abstract fun freeMeals(): Flow<List<FreeMealRef>>
 

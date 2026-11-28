@@ -24,7 +24,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,7 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -74,6 +77,7 @@ import it.edoardo.mefood.data.FoodItem
 import it.edoardo.mefood.data.MealSlot
 import it.edoardo.mefood.data.Totals
 import it.edoardo.mefood.data.signed0
+import it.edoardo.mefood.data.zone
 import it.edoardo.mefood.data.MealType
 import it.edoardo.mefood.data.fmt0
 import it.edoardo.mefood.data.fmt1
@@ -147,6 +151,8 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
                 )
                 Spacer(Modifier.height(10.dp))
                 FreeMealSwitch(d.isFree, freePerWeek = settings.freeMealsPerWeek, onChange = vm::setFree)
+                Spacer(Modifier.height(10.dp))
+                DateTimeRow(d.timestamp, onChange = vm::setTimestamp)
             }
 
             // Foto
@@ -256,6 +262,7 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
                         ItemCard(
                             item = item,
                             onGrams = { g -> vm.setGrams(item.id, g) },
+                            onName = { n -> vm.setItemName(item.id, n) },
                             onRemove = { vm.removeItem(item.id) },
                         )
                     }
@@ -400,7 +407,7 @@ private fun Macro(label: String, grams: Double) {
 private fun Double.gramsText(): String = if (this % 1.0 == 0.0) this.toLong().toString() else this.fmt1()
 
 @Composable
-private fun ItemCard(item: FoodItem, onGrams: (Double) -> Unit, onRemove: () -> Unit) {
+private fun ItemCard(item: FoodItem, onGrams: (Double) -> Unit, onName: (String) -> Unit, onRemove: () -> Unit) {
     val t = item.totals()
     var text by remember(item.id, item.grams) { mutableStateOf(item.grams.gramsText()) }
     Card(
@@ -410,7 +417,14 @@ private fun ItemCard(item: FoodItem, onGrams: (Double) -> Unit, onRemove: () -> 
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(item.name, style = MaterialTheme.typography.titleMedium)
+                    BasicTextField(
+                        value = item.name,
+                        onValueChange = onName,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Text(
                         "${t.kcal.fmt0()} kcal · P ${t.protein.fmt1()} · C ${t.carbs.fmt1()} · G ${t.fat.fmt1()} · Fibre ${t.fiber.fmt1()} g",
                         style = MaterialTheme.typography.bodySmall,
@@ -574,6 +588,39 @@ private fun FreeMealSwitch(checked: Boolean, freePerWeek: Int, onChange: (Boolea
                 color = Green.Muted,
             )
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Checkbox(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+private val dateTimeFormat = java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM · HH:mm", java.util.Locale.ITALIAN)
+
+/** Data e ora del pasto, modificabili (per correggere un inserimento o registrare un pasto dimenticato). */
+@Composable
+private fun DateTimeRow(timestamp: Long, onChange: (Long) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val dt = java.time.Instant.ofEpochMilli(timestamp).atZone(zone).toLocalDateTime()
+    fun emit(v: java.time.LocalDateTime) = onChange(v.atZone(zone).toInstant().toEpochMilli())
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Schedule, null, tint = Green.Muted)
+        Spacer(Modifier.width(10.dp))
+        Text(dt.format(dateTimeFormat).replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f))
+        TextButton(onClick = {
+            android.app.DatePickerDialog(context, { _, y, m, day ->
+                val nd = dt.withYear(y).withMonth(m + 1).withDayOfMonth(day)
+                emit(if (nd.toLocalDate().isAfter(java.time.LocalDate.now())) dt else nd)
+            }, dt.year, dt.monthValue - 1, dt.dayOfMonth).show()
+        }) { Text("Data") }
+        TextButton(onClick = {
+            android.app.TimePickerDialog(context, { _, h, min -> emit(dt.withHour(h).withMinute(min)) },
+                dt.hour, dt.minute, true).show()
+        }) { Text("Ora") }
     }
 }

@@ -40,6 +40,8 @@ Ogni modifica su `main` viene compilata da GitHub Actions e pubblicata come nuov
 - **Esporta CSV**: una riga per alimento, si apre in Excel o Google Fogli.
 
 ## Versioni
+- **0.2.1** – spunta "libero" su ogni pasto del Diario, pulsante di modifica, data/ora e nomi degli
+  alimenti modificabili.
 - **0.2.0** – scelta del pasto in inserimento con quanto resta, obiettivi per pasto, eccedenze e
   differenze ovunque, saldo cumulativo nello storico, pasto libero, analisi del piano alimentare.
 - **0.1.1** – lista dei modelli più pulita: prima i Flash più recenti, esclusi quelli non adatti.

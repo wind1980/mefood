@@ -197,6 +197,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setTitle(v: String) = _draft.update { it.copy(title = v) }
     fun setMealType(t: MealType) = _draft.update { it.copy(mealType = t) }
     fun setFree(v: Boolean) = _draft.update { it.copy(isFree = v) }
+    fun setTimestamp(ts: Long) = _draft.update { it.copy(timestamp = ts) }
+
+    fun setItemName(itemId: Long, name: String) = _draft.update { d ->
+        d.copy(items = d.items.map { if (it.id == itemId) it.copy(name = name) else it })
+    }
+
+    /** Spunta "pasto libero" direttamente dal Diario, senza aprire il pasto. */
+    fun toggleFree(mealId: Long, free: Boolean) {
+        viewModelScope.launch {
+            dao.setFree(mealId, free)
+            _message.value = if (free) "Segnato come pasto libero" else "Non più pasto libero"
+        }
+    }
 
     fun setGrams(itemId: Long, grams: Double) = _draft.update { d ->
         d.copy(items = d.items.map { if (it.id == itemId) it.copy(grams = grams.coerceIn(0.0, 5000.0)) else it })

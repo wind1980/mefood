@@ -25,10 +25,13 @@ import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DinnerDining
 import androidx.compose.material.icons.rounded.Eco
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FreeBreakfast
 import androidx.compose.material.icons.rounded.LunchDining
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -189,7 +192,12 @@ fun TodayScreen(
 
         items(dayOrder, key = { it.key }) { type ->
             val slot = b.slots.first { it.type == type }
-            SlotCard(slot, s.freeMealsPerWeek, onOpenMeal = onOpenMeal, onAdd = { onAddMeal(type) })
+            SlotCard(
+                slot, s.freeMealsPerWeek,
+                onOpenMeal = onOpenMeal,
+                onAdd = { onAddMeal(type) },
+                onToggleFree = vm::toggleFree,
+            )
         }
 
         if (b.meals == 0) {
@@ -227,7 +235,13 @@ private fun HeaderChip(label: String, value: Double, diff: Double) {
 
 /** Un tipo di pasto della giornata: totale degli inserimenti, obiettivo ed eccedenza/differenza. */
 @Composable
-private fun SlotCard(slot: MealSlot, freePerWeek: Int, onOpenMeal: (Long) -> Unit, onAdd: () -> Unit) {
+private fun SlotCard(
+    slot: MealSlot,
+    freePerWeek: Int,
+    onOpenMeal: (Long) -> Unit,
+    onAdd: () -> Unit,
+    onToggleFree: (Long, Boolean) -> Unit,
+) {
     val empty = slot.meals.isEmpty()
     Card(
         modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
@@ -277,7 +291,7 @@ private fun SlotCard(slot: MealSlot, freePerWeek: Int, onOpenMeal: (Long) -> Uni
                             color = MaterialTheme.colorScheme.outlineVariant,
                         )
                     }
-                    MealRow(m, onClick = { onOpenMeal(m.meal.id) })
+                    MealRow(m, onClick = { onOpenMeal(m.meal.id) }, onToggleFree = { f -> onToggleFree(m.meal.id, f) })
                 }
             }
         }
@@ -319,13 +333,12 @@ private fun MacroDiff(label: String, v: Double) {
 }
 
 @Composable
-private fun MealRow(m: MealWithItems, onClick: () -> Unit) {
+private fun MealRow(m: MealWithItems, onClick: () -> Unit, onToggleFree: (Boolean) -> Unit) {
     val t = m.items.totals()
     val time = Instant.ofEpochMilli(m.meal.timestamp).atZone(zone).format(timeFormat)
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(end = 8.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp),
@@ -350,10 +363,24 @@ private fun MealRow(m: MealWithItems, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(m.meal.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                "$time · ${t.kcal.fmt0()} kcal · fibre ${t.fiber.fmt1()} g" + if (m.meal.isFree) " · pasto libero" else "",
+                "$time · ${t.kcal.fmt0()} kcal · fibre ${t.fiber.fmt1()} g",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        // Spunta "libero": segna o toglie il pasto libero senza aprire il pasto
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Checkbox(
+                checked = m.meal.isFree,
+                onCheckedChange = onToggleFree,
+                colors = CheckboxDefaults.colors(checkedColor = Green.Over),
+                modifier = Modifier.size(32.dp),
+            )
+            Text("libero", style = MaterialTheme.typography.labelSmall,
+                color = if (m.meal.isFree) Green.Over else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        IconButton(onClick = onClick) {
+            Icon(Icons.Rounded.Edit, "Modifica pasto", tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
