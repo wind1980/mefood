@@ -58,6 +58,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import it.edoardo.mefood.ai.Photos
+import it.edoardo.mefood.data.MealType
 import it.edoardo.mefood.ui.HistoryScreen
 import it.edoardo.mefood.ui.MainViewModel
 import it.edoardo.mefood.ui.ReviewScreen
@@ -99,13 +100,23 @@ private fun MeFoodApp(vm: MainViewModel = viewModel()) {
     }
 
     var pendingCamera by rememberSaveable { mutableStateOf<String?>(null) }
+    // Tipo di pasto scelto con il + di una sezione del Diario (null = deciso dall'orario).
+    var pendingType by rememberSaveable { mutableStateOf<String?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val uri = pendingCamera
         if (ok && uri != null) {
-            vm.startFromPhoto(Uri.parse(uri))
+            vm.startFromPhoto(Uri.parse(uri), pendingType?.let { MealType.of(it) })
             nav.navigate("review")
         }
         pendingCamera = null
+        pendingType = null
+    }
+
+    fun openCamera(type: MealType?) {
+        val uri = Photos.newCameraUri(context)
+        pendingCamera = uri.toString()
+        pendingType = type?.key
+        camera.launch(uri)
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -160,11 +171,7 @@ private fun MeFoodApp(vm: MainViewModel = viewModel()) {
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     ) { Icon(Icons.Rounded.PhotoLibrary, "Dalla galleria") }
                     ExtendedFloatingActionButton(
-                        onClick = {
-                            val uri = Photos.newCameraUri(context)
-                            pendingCamera = uri.toString()
-                            camera.launch(uri)
-                        },
+                        onClick = { openCamera(null) },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = Color.White,
                     ) {
@@ -185,7 +192,11 @@ private fun MeFoodApp(vm: MainViewModel = viewModel()) {
             popExitTransition = { fadeOut() + slideOutHorizontally { it / 12 } },
         ) {
             composable("today") {
-                TodayScreen(vm, padding, onOpenMeal = { id -> vm.editMeal(id); nav.navigate("review") })
+                TodayScreen(
+                    vm, padding,
+                    onOpenMeal = { id -> vm.editMeal(id); nav.navigate("review") },
+                    onAddMeal = { type -> openCamera(type) },
+                )
             }
             composable("history") {
                 HistoryScreen(vm, padding, onOpenDay = { d -> vm.selectDay(d); goTab("today") })

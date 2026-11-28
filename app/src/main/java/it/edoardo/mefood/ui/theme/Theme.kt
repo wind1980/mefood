@@ -31,6 +31,12 @@ object Green {
     val Fat = Color(0xFF2BB3A0)
     val Fiber = Color(0xFF4CC17A)
 
+    // Eccedenza e differenza rispetto all'obiettivo: l'unico colore caldo dell'app, solo per segnalare.
+    val Over = Color(0xFFE08A00)
+    val OverBg = Color(0xFFFFF3E0)
+    val Under = Color(0xFF136F3E)
+    val UnderBg = Color(0xFFE6F4EA)
+
     val headerBrush = Brush.linearGradient(listOf(Color(0xFF0E6B3B), Color(0xFF1E9E57), Color(0xFF52C27E)))
 }
 

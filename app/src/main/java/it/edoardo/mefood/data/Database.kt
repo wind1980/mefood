@@ -1,6 +1,7 @@
 package it.edoardo.mefood.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Embedded
@@ -15,6 +16,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -32,6 +35,8 @@ data class Meal(
     val note: String,
     val confidence: String,
     val aiComment: String,
+    /** Pasto libero concesso dal piano: le calorie restano registrate ma non pesano sul saldo (vedi Balance.kt). */
+    @ColumnInfo(defaultValue = "0") val isFree: Boolean = false,
 )
 
 /** Un alimento dentro un pasto. I valori nutrizionali sono per 100 g, i totali si ricavano dai grammi. */
@@ -66,6 +71,8 @@ data class MealWithItems(
     val items: List<FoodItem>,
 )
 
+data class FreeMealRef(val id: Long, val timestamp: Long)
+
 @Dao
 abstract class MealDao {
     @Transaction
@@ -98,6 +105,9 @@ abstract class MealDao {
     @Query("DELETE FROM meals")
     abstract suspend fun deleteAllMeals()
 
+    @Query("SELECT id, timestamp FROM meals WHERE isFree = 1 ORDER BY timestamp")
+    abstract fun freeMeals(): Flow<List<FreeMealRef>>
+
     /** Salva un pasto nuovo o aggiorna uno esistente, sostituendo i suoi alimenti. */
     @Transaction
     open suspend fun saveMeal(meal: Meal, items: List<FoodItem>): Long {
@@ -113,12 +123,21 @@ abstract class MealDao {
     }
 }
 
-@Database(entities = [Meal::class, FoodItem::class], version = 1, exportSchema = false)
+@Database(entities = [Meal::class, FoodItem::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun mealDao(): MealDao
 
     companion object {
+        /** 1 → 2 (0.2.0): aggiunto il flag "pasto libero". */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE meals ADD COLUMN isFree INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "mefood.db").build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "mefood.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }

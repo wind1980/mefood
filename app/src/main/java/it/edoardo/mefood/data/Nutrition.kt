@@ -19,6 +19,13 @@ data class Totals(
         sugar + o.sugar, fat + o.fat, fiber + o.fiber,
     )
 
+    operator fun minus(o: Totals) = Totals(
+        kcal - o.kcal, protein - o.protein, carbs - o.carbs,
+        sugar - o.sugar, fat - o.fat, fiber - o.fiber,
+    )
+
+    operator fun times(f: Double) = Totals(kcal * f, protein * f, carbs * f, sugar * f, fat * f, fiber * f)
+
     operator fun div(n: Int): Totals = if (n <= 0) this else Totals(
         kcal / n, protein / n, carbs / n, sugar / n, fat / n, fiber / n,
     )
@@ -59,3 +66,13 @@ fun Long.toLocalDate(): LocalDate = Instant.ofEpochMilli(this).atZone(zone).toLo
 
 fun Double.fmt0(): String = roundToInt().toString()
 fun Double.fmt1(): String = if (this >= 10) roundToInt().toString() else String.format(java.util.Locale.ITALY, "%.1f", this)
+
+/** Differenza con segno: "+120" / "−35" (zero come "0"). */
+fun Double.signed0(): String {
+    val r = kotlin.math.round(this).toInt()
+    return when {
+        r > 0 -> "+$r"
+        r < 0 -> "−${-r}"
+        else -> "0"
+    }
+}

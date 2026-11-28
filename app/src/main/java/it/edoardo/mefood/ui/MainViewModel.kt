@@ -6,6 +6,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import it.edoardo.mefood.App
 import it.edoardo.mefood.ai.Gemini
+import it.edoardo.mefood.ai.PlanValues
+import it.edoardo.mefood.data.Balance
+import it.edoardo.mefood.data.DayBalance
+import it.edoardo.mefood.data.buildDay
 import it.edoardo.mefood.ai.Photos
 import it.edoardo.mefood.data.Backup
 import it.edoardo.mefood.data.FoodItem
@@ -24,6 +28,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -45,13 +52,13 @@ data class Draft(
     val items: List<FoodItem> = emptyList(),
     val confidence: String = "",
     val aiComment: String = "",
+    val isFree: Boolean = false,
     val loadingPhoto: Boolean = false,
     val analyzing: Boolean = false,
     val analyzed: Boolean = false,
     val error: String? = null,
 )
 
-data class DaySummary(val date: LocalDate, val totals: Totals, val meals: Int)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -68,24 +75,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flatMapLatest { d -> dao.mealsBetween(d.startMillis(), d.endMillis()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Pasti liberi concessi (i primi N di ogni settimana). */
+    val allowedFree: StateFlow<Set<Long>> = combine(dao.freeMeals(), _settings) { refs, s ->
+        Balance.allowedFree(refs, s.freeMealsPerWeek)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val dayBalance: StateFlow<DayBalance> = combine(_day, dayMeals, allowedFree, _settings) { d, meals, allowed, s ->
+        buildDay(d, meals, allowed, s)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), buildDay(LocalDate.now(), emptyList(), emptySet(), app.prefs.load()))
+
     private val _historyDays = MutableStateFlow(7)
     val historyDays: StateFlow<Int> = _historyDays.asStateFlow()
 
-    /** Riepilogo giorno per giorno, dal più vecchio al più recente (giorni vuoti inclusi). */
-    val history: StateFlow<List<DaySummary>> = _historyDays
-        .flatMapLatest { n ->
-            val today = LocalDate.now()
-            val first = today.minusDays((n - 1).toLong())
-            dao.mealsBetween(first.startMillis(), today.endMillis()).map { meals ->
-                val byDay = meals.groupBy { it.meal.timestamp.toLocalDate() }
-                (0 until n).map { i ->
-                    val d = first.plusDays(i.toLong())
-                    val list = byDay[d].orEmpty()
-                    DaySummary(d, list.dayTotals(), list.size)
-                }
-            }
+    private val historyMeals = _historyDays.flatMapLatest { n ->
+        val today = LocalDate.now()
+        dao.mealsBetween(today.minusDays((n - 1).toLong()).startMillis(), today.endMillis())
+    }
+
+    /** Situazione giorno per giorno, dal più vecchio al più recente (giorni vuoti inclusi). */
+    val history: StateFlow<List<DayBalance>> = combine(_historyDays, historyMeals, allowedFree, _settings) { n, meals, allowed, s ->
+        val today = LocalDate.now()
+        val first = today.minusDays((n - 1).toLong())
+        val byDay = meals.groupBy { it.meal.timestamp.toLocalDate() }
+        (0 until n).map { i ->
+            val d = first.plusDays(i.toLong())
+            buildDay(d, byDay[d].orEmpty(), allowed, s)
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _draft = MutableStateFlow(Draft())
     val draft: StateFlow<Draft> = _draft.asStateFlow()
@@ -109,8 +125,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return LocalDateTime.of(d, time).atZone(zone).toInstant().toEpochMilli()
     }
 
-    fun startFromPhoto(uri: Uri) {
-        _draft.value = Draft(timestamp = newTimestamp(), loadingPhoto = true)
+    private fun typeFor(preset: MealType?) = preset ?: MealType.forTime(LocalTime.now())
+
+    fun startFromPhoto(uri: Uri, preset: MealType? = null) {
+        _draft.value = Draft(timestamp = newTimestamp(), mealType = typeFor(preset), loadingPhoto = true)
         viewModelScope.launch {
             try {
                 val path = Photos.importPhoto(getApplication(), uri)
@@ -122,8 +140,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startFromText() {
-        _draft.value = Draft(timestamp = newTimestamp())
+    fun startFromText(preset: MealType? = null) {
+        _draft.value = Draft(timestamp = newTimestamp(), mealType = typeFor(preset))
     }
 
     fun editMeal(id: Long) {
@@ -139,6 +157,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 items = m.items,
                 confidence = m.meal.confidence,
                 aiComment = m.meal.aiComment,
+                isFree = m.meal.isFree,
                 analyzed = true,
             )
         }
@@ -177,6 +196,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setNote(v: String) = _draft.update { it.copy(note = v) }
     fun setTitle(v: String) = _draft.update { it.copy(title = v) }
     fun setMealType(t: MealType) = _draft.update { it.copy(mealType = t) }
+    fun setFree(v: Boolean) = _draft.update { it.copy(isFree = v) }
 
     fun setGrams(itemId: Long, grams: Double) = _draft.update { d ->
         d.copy(items = d.items.map { if (it.id == itemId) it.copy(grams = grams.coerceIn(0.0, 5000.0)) else it })
@@ -206,6 +226,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     note = d.note,
                     confidence = d.confidence,
                     aiComment = d.aiComment,
+                    isFree = d.isFree,
                 ),
                 d.items,
             )
@@ -240,6 +261,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun listModels(apiKey: String): List<String> = Gemini.listModels(apiKey)
+
+    /** Legge un piano alimentare (PDF o foto) con l'AI. I valori vanno confermati prima di salvarli. */
+    suspend fun analyzePlan(uri: Uri): PlanValues {
+        val ctx = getApplication<App>()
+        val mime = ctx.contentResolver.getType(uri) ?: "application/pdf"
+        val bytes = withContext(Dispatchers.IO) {
+            ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } ?: throw IllegalStateException("File non leggibile")
+        if (bytes.size > 18 * 1024 * 1024) throw IllegalStateException("File troppo grande (massimo 18 MB)")
+        val s = _settings.value
+        return Gemini.analyzePlan(s.apiKey, s.model, bytes, mime)
+    }
 
     fun exportBackup(uri: Uri) = runBackup { "Backup salvato: ${Backup.exportZip(getApplication(), dao, uri)} pasti" }
     fun importBackup(uri: Uri) = runBackup { "Ripristinati ${Backup.importZip(getApplication(), dao, uri)} pasti" }

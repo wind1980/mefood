@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -49,6 +51,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -68,6 +71,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import it.edoardo.mefood.data.FoodItem
+import it.edoardo.mefood.data.MealSlot
+import it.edoardo.mefood.data.Totals
+import it.edoardo.mefood.data.signed0
 import it.edoardo.mefood.data.MealType
 import it.edoardo.mefood.data.fmt0
 import it.edoardo.mefood.data.fmt1
@@ -80,6 +86,8 @@ import java.io.File
 @Composable
 fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
     val d by vm.draft.collectAsStateWithLifecycle()
+    val dayB by vm.dayBalance.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     var showAdd by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -128,6 +136,19 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // Tipo di pasto: la prima scelta, con quanto resta di ogni pasto nella giornata
+            item {
+                Text("Che pasto è?", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+                MealTypePicker(
+                    selected = d.mealType,
+                    slots = dayB.slots,
+                    excludeMealId = d.mealId,
+                    onSelect = vm::setMealType,
+                )
+                Spacer(Modifier.height(10.dp))
+                FreeMealSwitch(d.isFree, freePerWeek = settings.freeMealsPerWeek, onChange = vm::setFree)
+            }
+
             // Foto
             if (d.photoPath != null || d.loadingPhoto) {
                 item {
@@ -149,23 +170,6 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
                         } else {
                             CircularProgressIndicator()
                         }
-                    }
-                }
-            }
-
-            // Tipo di pasto
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(MealType.entries) { t ->
-                        FilterChip(
-                            selected = d.mealType == t,
-                            onClick = { vm.setMealType(t) },
-                            label = { Text(t.label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = Color.White,
-                            ),
-                        )
                     }
                 }
             }
@@ -234,7 +238,19 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
             }
 
             if (d.items.isNotEmpty() && !d.analyzing) {
-                item { SummaryCard(d.title, d.items, d.confidence, d.aiComment, vm::setTitle) }
+                item {
+                    val slot = dayB.slots.first { it.type == d.mealType }
+                    val others = slot.meals.filter { it.meal.id != d.mealId }
+                        .fold(Totals()) { acc, m -> acc + m.items.totals() }
+                    SummaryCard(
+                        d.title, d.items, d.confidence, d.aiComment, vm::setTitle,
+                        slotLabel = d.mealType.label,
+                        slotDiff = others + d.items.totals() - slot.goal,
+                        hasOthers = others.kcal > 0,
+                        isFree = d.isFree,
+                        freePerWeek = settings.freeMealsPerWeek,
+                    )
+                }
                 items(d.items, key = { it.id }) { item ->
                     Box(Modifier.animateItem()) {
                         ItemCard(
@@ -281,6 +297,11 @@ private fun SummaryCard(
     confidence: String,
     comment: String,
     onTitle: (String) -> Unit,
+    slotLabel: String,
+    slotDiff: Totals,
+    hasOthers: Boolean,
+    isFree: Boolean,
+    freePerWeek: Int,
 ) {
     val t = items.totals()
     Card(
@@ -321,6 +342,36 @@ private fun SummaryCard(
                 Macro("Carbo", t.carbs)
                 Macro("Grassi", t.fat)
                 Macro("Fibre", t.fiber)
+            }
+            Spacer(Modifier.height(14.dp))
+            // Confronto con l'obiettivo del tipo di pasto
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(Color.White)
+                    .padding(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "$slotLabel rispetto all'obiettivo" + if (hasOthers) " (con gli altri inserimenti)" else "",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Green.Ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (isFree) FreeBadge() else DiffBadge(slotDiff.kcal, "kcal", tolerance = 5.0)
+                }
+                Spacer(Modifier.height(6.dp))
+                if (isFree) {
+                    Text(
+                        "${slotDiff.kcal.signed0()} kcal sull'obiettivo: come pasto libero non pesano sul saldo " +
+                            "(fino a $freePerWeek a settimana).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Green.Over,
+                    )
+                } else {
+                    MacroDiffLine(slotDiff)
+                }
             }
             if (confidence.isNotBlank()) {
                 Spacer(Modifier.height(12.dp))
@@ -453,4 +504,76 @@ private fun NumField(label: String, value: String, modifier: Modifier = Modifier
         modifier = modifier,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
     )
+}
+
+/** Griglia 2×2 dei tipi di pasto: ognuno si può usare più volte al giorno, si vede quanto ne resta. */
+@Composable
+private fun MealTypePicker(selected: MealType, slots: List<MealSlot>, excludeMealId: Long, onSelect: (MealType) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        dayOrder.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { type ->
+                    val slot = slots.firstOrNull { it.type == type }
+                    val used = slot?.meals?.filter { it.meal.id != excludeMealId }
+                        ?.fold(0.0) { acc, m -> acc + m.items.totals().kcal } ?: 0.0
+                    val count = slot?.meals?.count { it.meal.id != excludeMealId } ?: 0
+                    val left = (slot?.goal?.kcal ?: 0.0) - used
+                    val isSel = type == selected
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable { onSelect(type) }
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(type.icon(), null, tint = if (isSel) Color.White else MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                type.label + if (count > 0) " ·  già $count" else "",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isSel) Color.White else Green.Ink,
+                            )
+                            Text(
+                                if (left >= 0) "restano ${left.fmt0()} kcal" else "${(-left).fmt0()} kcal oltre",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when {
+                                    isSel -> Color.White.copy(alpha = 0.85f)
+                                    left < 0 -> Green.Over
+                                    else -> Green.Muted
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FreeMealSwitch(checked: Boolean, freePerWeek: Int, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(if (checked) Green.OverBg else MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable { onChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Celebration, null, tint = if (checked) Green.Over else Green.Muted)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Pasto libero", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Le calorie restano registrate ma non pesano sul saldo ($freePerWeek concessi a settimana)",
+                style = MaterialTheme.typography.labelSmall,
+                color = Green.Muted,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
 }

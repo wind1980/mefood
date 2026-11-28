@@ -18,6 +18,21 @@ data class Analysis(
 
 class AiException(message: String) : Exception(message)
 
+/** Valori estratti da un piano alimentare: vanno sempre fatti confermare a Edoardo prima di salvarli. */
+data class PlanValues(
+    val kcal: Int,
+    val protein: Int,
+    val carbs: Int,
+    val fat: Int,
+    val fiber: Int,
+    val pctBreakfast: Int,
+    val pctLunch: Int,
+    val pctSnack: Int,
+    val pctDinner: Int,
+    val freeMealsPerWeek: Int,
+    val notes: String,
+)
+
 /**
  * Client minimo per le API Gemini (REST, nessuna libreria esterna).
  * La parte AI è isolata qui: per usare un altro fornitore basta aggiungere un client con la stessa funzione `analyze`.
@@ -75,6 +90,58 @@ object Gemini {
             parse(text)
         }
 
+    private val PLAN_PROMPT = """
+        Sei un nutrizionista. Il documento è un piano alimentare settimanale.
+        Calcola la MEDIA GIORNALIERA dei giorni con il piano completo, usando per ogni pasto la scelta principale
+        (la prima indicata, non le alternative "o ..."), con le quantità indicate e valori nutrizionali tipici
+        (tabelle CREA per i cibi italiani, etichette tipiche per i prodotti di marca). Verdure "non pesate" = 100 g.
+        Escludi dalla media i pasti liberi e i giorni in cui ci sono pasti liberi.
+        Ripartisci poi le calorie medie fra 4 categorie: colazione, pranzo, spuntini (metà mattina, merenda,
+        dopo cena e ogni altro spuntino), cena. Le 4 percentuali devono sommare 100.
+        Conta quanti pasti liberi sono previsti a settimana.
+        Rispondi SOLO con JSON:
+        {"kcal": 0, "proteine_g": 0, "carboidrati_g": 0, "grassi_g": 0, "fibre_g": 0,
+         "pct_colazione": 0, "pct_pranzo": 0, "pct_spuntini": 0, "pct_cena": 0,
+         "pasti_liberi_settimana": 0,
+         "note": "2-3 frasi: quali giorni hai usato, ipotesi fatte, cosa è incerto"}
+        Se il documento non è un piano alimentare, restituisci tutti zeri e spiegalo nelle note.
+    """.trimIndent()
+
+    /** Legge un piano alimentare (PDF o foto) e ne ricava obiettivi giornalieri e ripartizione per pasto. */
+    suspend fun analyzePlan(apiKey: String, model: String, bytes: ByteArray, mime: String): PlanValues =
+        withContext(Dispatchers.IO) {
+            if (apiKey.isBlank()) throw AiException("Manca la chiave API: inseriscila qui sopra e salva.")
+            val parts = JSONArray()
+                .put(JSONObject().put("text", PLAN_PROMPT))
+                .put(
+                    JSONObject().put(
+                        "inline_data",
+                        JSONObject().put("mime_type", mime).put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)),
+                    ),
+                )
+            val body = JSONObject()
+                .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+                .put("generationConfig", JSONObject().put("temperature", 0.1).put("responseMimeType", "application/json"))
+            val text = extractText(JSONObject(request("POST", "$BASE/models/${model.trim()}:generateContent", apiKey, body.toString())))
+            val start = text.indexOf('{')
+            val end = text.lastIndexOf('}')
+            if (start < 0 || end <= start) throw AiException("Risposta dell'AI non leggibile.")
+            val o = try {
+                JSONObject(text.substring(start, end + 1))
+            } catch (e: Exception) {
+                throw AiException("Risposta dell'AI non leggibile.")
+            }
+            fun i(k: String) = kotlin.math.round(o.num(k)).toInt()
+            PlanValues(
+                kcal = i("kcal"), protein = i("proteine_g"), carbs = i("carboidrati_g"),
+                fat = i("grassi_g"), fiber = i("fibre_g"),
+                pctBreakfast = i("pct_colazione"), pctLunch = i("pct_pranzo"),
+                pctSnack = i("pct_spuntini"), pctDinner = i("pct_cena"),
+                freeMealsPerWeek = i("pasti_liberi_settimana"),
+                notes = o.optString("note", ""),
+            )
+        }
+
     /** Elenca i modelli disponibili per la chiave, per sceglierne uno nelle impostazioni. */
     suspend fun listModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw AiException("Inserisci prima la chiave API.")
@@ -114,7 +181,7 @@ object Gemini {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 20_000
-            readTimeout = 90_000
+            readTimeout = 180_000
             setRequestProperty("x-goog-api-key", apiKey.trim())
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             if (body != null) doOutput = true

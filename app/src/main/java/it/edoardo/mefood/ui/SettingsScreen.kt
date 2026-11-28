@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -19,6 +20,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.TableChart
@@ -30,6 +33,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +57,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import it.edoardo.mefood.ai.PlanValues
 import java.time.LocalDate
 
 @Composable
@@ -65,6 +70,14 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues) {
     var carb by remember(saved) { mutableStateOf(saved.goalCarbs.toString()) }
     var fat by remember(saved) { mutableStateOf(saved.goalFat.toString()) }
     var fib by remember(saved) { mutableStateOf(saved.goalFiber.toString()) }
+    var pB by remember(saved) { mutableStateOf(saved.pctBreakfast.toString()) }
+    var pL by remember(saved) { mutableStateOf(saved.pctLunch.toString()) }
+    var pS by remember(saved) { mutableStateOf(saved.pctSnack.toString()) }
+    var pD by remember(saved) { mutableStateOf(saved.pctDinner.toString()) }
+    var freeWeek by remember(saved) { mutableStateOf(saved.freeMealsPerWeek.toString()) }
+    var planLoading by remember { mutableStateOf(false) }
+    var planError by remember { mutableStateOf<String?>(null) }
+    var planResult by remember { mutableStateOf<PlanValues?>(null) }
     var showKey by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf<List<String>?>(null) }
     var loadingModels by remember { mutableStateOf(false) }
@@ -82,18 +95,39 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues) {
     val importZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         it?.let(vm::importBackup)
     }
+    val pickPlan = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            planLoading = true
+            planError = null
+            scope.launch {
+                try {
+                    planResult = vm.analyzePlan(uri)
+                } catch (e: Exception) {
+                    planError = e.message ?: "Analisi non riuscita"
+                }
+                planLoading = false
+            }
+        }
+    }
+
+    fun current() = saved.copy(
+        apiKey = apiKey,
+        model = model,
+        goalKcal = kcal.toIntOrNull() ?: saved.goalKcal,
+        goalProtein = prot.toIntOrNull() ?: saved.goalProtein,
+        goalCarbs = carb.toIntOrNull() ?: saved.goalCarbs,
+        goalFat = fat.toIntOrNull() ?: saved.goalFat,
+        goalFiber = fib.toIntOrNull() ?: saved.goalFiber,
+        pctBreakfast = pB.toIntOrNull() ?: saved.pctBreakfast,
+        pctLunch = pL.toIntOrNull() ?: saved.pctLunch,
+        pctSnack = pS.toIntOrNull() ?: saved.pctSnack,
+        pctDinner = pD.toIntOrNull() ?: saved.pctDinner,
+        freeMealsPerWeek = freeWeek.toIntOrNull() ?: saved.freeMealsPerWeek,
+    )
 
     fun save() {
         vm.saveSettings(
-            saved.copy(
-                apiKey = apiKey,
-                model = model,
-                goalKcal = kcal.toIntOrNull() ?: saved.goalKcal,
-                goalProtein = prot.toIntOrNull() ?: saved.goalProtein,
-                goalCarbs = carb.toIntOrNull() ?: saved.goalCarbs,
-                goalFat = fat.toIntOrNull() ?: saved.goalFat,
-                goalFiber = fib.toIntOrNull() ?: saved.goalFiber,
-            ),
+            current(),
         )
     }
 
@@ -155,6 +189,22 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues) {
         }
 
         Section(Icons.Rounded.Flag, "Obiettivi giornalieri") {
+            FilledTonalButton(
+                onClick = { pickPlan.launch(arrayOf("application/pdf", "image/*")) },
+                enabled = !planLoading,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (planLoading) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Leggo il piano…")
+                } else {
+                    Icon(Icons.Rounded.Description, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Ricava dal piano alimentare (PDF o foto)")
+                }
+            }
+            planError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             GoalField("Calorie", "kcal", kcal) { kcal = it }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GoalField("Proteine", "g", prot, Modifier.weight(1f)) { prot = it }
@@ -164,6 +214,36 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues) {
                 GoalField("Grassi", "g", fat, Modifier.weight(1f)) { fat = it }
                 GoalField("Fibre", "g", fib, Modifier.weight(1f)) { fib = it }
             }
+        }
+
+        Section(Icons.Rounded.PieChart, "Ripartizione per pasto") {
+            Text(
+                "Quota degli obiettivi giornalieri per ogni pasto. Gli inserimenti dello stesso tipo si sommano " +
+                    "(es. tutti gli spuntini della giornata).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val dayKcal = kcal.toIntOrNull() ?: 0
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PctField("Colazione", pB, dayKcal, Modifier.weight(1f)) { pB = it }
+                PctField("Pranzo", pL, dayKcal, Modifier.weight(1f)) { pL = it }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PctField("Spuntini", pS, dayKcal, Modifier.weight(1f)) { pS = it }
+                PctField("Cena", pD, dayKcal, Modifier.weight(1f)) { pD = it }
+            }
+            val sum = listOf(pB, pL, pS, pD).sumOf { it.toIntOrNull() ?: 0 }
+            Text(
+                if (sum == 100) "Totale 100% ✓" else "Totale $sum%: deve essere 100%",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (sum == 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            )
+            GoalField("Pasti liberi concessi a settimana", "", freeWeek) { freeWeek = it.take(1) }
+            Text(
+                "Le calorie dei pasti liberi restano registrate, ma il saldo è calcolato al netto di questi pasti.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         Button(onClick = { save() }, modifier = Modifier.fillMaxWidth()) { Text("Salva impostazioni") }
@@ -187,7 +267,7 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues) {
         }
 
         Text(
-            "MeFood 0.1.1 · le stime dell'AI sono indicative",
+            "MeFood 0.2.0 · le stime dell'AI sono indicative",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -215,6 +295,25 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues) {
                 }
             },
             confirmButton = { TextButton(onClick = { models = null }) { Text("Chiudi") } },
+        )
+    }
+
+    planResult?.let { plan ->
+        PlanReviewDialog(
+            plan = plan,
+            onDismiss = { planResult = null },
+            onConfirm = { v ->
+                planResult = null
+                vm.saveSettings(
+                    current().copy(
+                        goalKcal = v.kcal, goalProtein = v.protein, goalCarbs = v.carbs,
+                        goalFat = v.fat, goalFiber = v.fiber,
+                        pctBreakfast = v.pctBreakfast, pctLunch = v.pctLunch,
+                        pctSnack = v.pctSnack, pctDinner = v.pctDinner,
+                        freeMealsPerWeek = v.freeMealsPerWeek,
+                    ),
+                )
+            },
         )
     }
 
@@ -274,4 +373,98 @@ private fun ActionRow(icon: ImageVector, label: String, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Text(label, style = MaterialTheme.typography.bodyLarge)
     }
+}
+
+@Composable
+private fun PctField(label: String, value: String, dayKcal: Int, modifier: Modifier, onChange: (String) -> Unit) {
+    val pct = value.toIntOrNull() ?: 0
+    OutlinedTextField(
+        value = value,
+        onValueChange = { v -> onChange(v.filter { it.isDigit() }.take(3)) },
+        label = { Text(label) },
+        suffix = { Text("%") },
+        supportingText = { Text("≈ ${dayKcal * pct / 100} kcal") },
+        singleLine = true,
+        modifier = modifier,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        shape = MaterialTheme.shapes.small,
+    )
+}
+
+/** I valori letti dal piano si controllano e correggono qui: niente viene salvato senza conferma. */
+@Composable
+private fun PlanReviewDialog(plan: PlanValues, onDismiss: () -> Unit, onConfirm: (PlanValues) -> Unit) {
+    var kcal by remember { mutableStateOf(plan.kcal.toString()) }
+    var prot by remember { mutableStateOf(plan.protein.toString()) }
+    var carb by remember { mutableStateOf(plan.carbs.toString()) }
+    var fat by remember { mutableStateOf(plan.fat.toString()) }
+    var fib by remember { mutableStateOf(plan.fiber.toString()) }
+    var pB by remember { mutableStateOf(plan.pctBreakfast.toString()) }
+    var pL by remember { mutableStateOf(plan.pctLunch.toString()) }
+    var pS by remember { mutableStateOf(plan.pctSnack.toString()) }
+    var pD by remember { mutableStateOf(plan.pctDinner.toString()) }
+    var free by remember { mutableStateOf(plan.freeMealsPerWeek.toString()) }
+    val sum = listOf(pB, pL, pS, pD).sumOf { it.toIntOrNull() ?: 0 }
+    val valid = (kcal.toIntOrNull() ?: 0) > 0 && sum == 100
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Controlla i valori del piano") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (plan.notes.isNotBlank()) {
+                    Text(plan.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(
+                    "Stime dell'AI: verificale e correggile prima di salvare.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                GoalField("Calorie", "kcal", kcal) { kcal = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GoalField("Proteine", "g", prot, Modifier.weight(1f)) { prot = it }
+                    GoalField("Carbo", "g", carb, Modifier.weight(1f)) { carb = it }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GoalField("Grassi", "g", fat, Modifier.weight(1f)) { fat = it }
+                    GoalField("Fibre", "g", fib, Modifier.weight(1f)) { fib = it }
+                }
+                Text("Ripartizione per pasto", style = MaterialTheme.typography.labelLarge)
+                val k = kcal.toIntOrNull() ?: 0
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PctField("Colazione", pB, k, Modifier.weight(1f)) { pB = it }
+                    PctField("Pranzo", pL, k, Modifier.weight(1f)) { pL = it }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PctField("Spuntini", pS, k, Modifier.weight(1f)) { pS = it }
+                    PctField("Cena", pD, k, Modifier.weight(1f)) { pD = it }
+                }
+                Text(
+                    if (sum == 100) "Totale 100% ✓" else "Totale $sum%: deve essere 100%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (sum == 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                )
+                GoalField("Pasti liberi a settimana", "", free) { free = it.take(1) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = {
+                    fun n(v: String) = v.toIntOrNull() ?: 0
+                    onConfirm(
+                        plan.copy(
+                            kcal = n(kcal), protein = n(prot), carbs = n(carb), fat = n(fat), fiber = n(fib),
+                            pctBreakfast = n(pB), pctLunch = n(pL), pctSnack = n(pS), pctDinner = n(pD),
+                            freeMealsPerWeek = n(free),
+                        ),
+                    )
+                },
+            ) { Text("Conferma e salva") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annulla") } },
+    )
 }

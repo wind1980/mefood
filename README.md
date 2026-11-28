@@ -22,12 +22,26 @@ Ogni modifica su `main` viene compilata da GitHub Actions e pubblicata come nuov
 - **Diario**: anello delle calorie, barre di fibre e macronutrienti, pasti del giorno (frecce per gli altri giorni).
 - **Storico**: grafico 7 giorni / 30 giorni / 3 mesi / 1 anno e medie dei giorni registrati.
 
+## Obiettivi, pasti e saldo
+- **Ripartizione per pasto** (Impostazioni): percentuale degli obiettivi giornalieri per colazione, pranzo,
+  spuntini e cena. Ogni tipo si può usare più volte al giorno: gli inserimenti dello stesso tipo si sommano.
+- **Ricava dal piano alimentare**: carichi il PDF o la foto del piano, l'AI propone obiettivi, ripartizione
+  e pasti liberi; si salvano solo dopo averli controllati e confermati.
+- **Eccedenza / differenza**: per ogni pasto, ogni giorno e ogni periodo, in kcal e per nutriente
+  (arancio = oltre l'obiettivo, verde = sotto).
+- **Pasto libero**: interruttore nella scheda del pasto. Le calorie restano registrate, ma il saldo è
+  calcolato al netto dei pasti liberi concessi a settimana (predefinito 2); dal terzo in poi contano.
+- **Storico**: saldo del periodo, grafico del saldo cumulativo (se torna verso lo zero eccedenze e
+  differenze si pareggiano), medie per nutriente e per pasto. Il giorno in corso non entra nel saldo.
+
 ## Backup
 - **Salva backup completo (.zip)**: pasti + foto. Nel selettore di Android scegli Google Drive o OneDrive.
 - **Ripristina**: sostituisce i dati attuali con quelli del backup.
 - **Esporta CSV**: una riga per alimento, si apre in Excel o Google Fogli.
 
 ## Versioni
+- **0.2.0** – scelta del pasto in inserimento con quanto resta, obiettivi per pasto, eccedenze e
+  differenze ovunque, saldo cumulativo nello storico, pasto libero, analisi del piano alimentare.
 - **0.1.1** – lista dei modelli più pulita: prima i Flash più recenti, esclusi quelli non adatti.
 - **0.1.0** – prima versione: analisi foto con Gemini, diario giornaliero, storico con grafico,
   obiettivi, backup zip e CSV.

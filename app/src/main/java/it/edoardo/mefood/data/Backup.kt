@@ -44,6 +44,7 @@ object Backup {
                     .put("note", m.meal.note)
                     .put("confidence", m.meal.confidence)
                     .put("aiComment", m.meal.aiComment)
+                    .put("isFree", m.meal.isFree)
                     .put("items", items),
             )
         }
@@ -101,6 +102,7 @@ object Backup {
                 note = o.optString("note", ""),
                 confidence = o.optString("confidence", ""),
                 aiComment = o.optString("aiComment", ""),
+                isFree = o.optBoolean("isFree", false),
             )
             val itemsArr = o.optJSONArray("items") ?: JSONArray()
             val items = (0 until itemsArr.length()).map { j ->
@@ -126,13 +128,14 @@ object Backup {
         val meals = dao.allMeals()
         val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd;HH:mm")
         val sb = StringBuilder()
-        sb.append("data;ora;pasto;piatto;alimento;grammi;kcal;proteine_g;carboidrati_g;zuccheri_g;grassi_g;fibre_g\n")
+        sb.append("data;ora;pasto;pasto_libero;piatto;alimento;grammi;kcal;proteine_g;carboidrati_g;zuccheri_g;grassi_g;fibre_g\n")
         meals.forEach { m ->
             val dt = Instant.ofEpochMilli(m.meal.timestamp).atZone(zone).format(fmt)
             m.items.forEach { i ->
                 val t = i.totals()
                 sb.append(dt).append(';')
                     .append(MealType.of(m.meal.mealType).label).append(';')
+                    .append(if (m.meal.isFree) "si" else "no").append(';')
                     .append(m.meal.title.csv()).append(';')
                     .append(i.name.csv()).append(';')
                     .append(i.grams.n()).append(';')
