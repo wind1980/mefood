@@ -79,6 +79,12 @@ fun HistoryScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenDay: (
     val avgDiff = sumDiff / count
     val avgGross = closed.fold(Totals()) { acc, d -> acc + d.gross } / count
     val freeInPeriod = closed.sumOf { it.freeMeals }
+    // Totali del periodo (giorni conclusi)
+    val grossSum = closed.fold(Totals()) { acc, d -> acc + d.gross }
+    val netSum = closed.fold(Totals()) { acc, d -> acc + d.net }
+    val goalSum = s.dailyGoal * count.toDouble()
+    val freeWeight = grossSum - netSum
+    val todayB = days.firstOrNull { it.date == today && it.logged }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp),
@@ -107,7 +113,12 @@ fun HistoryScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenDay: (
         }
 
         // Saldo del periodo
-        item { PeriodBalanceCard(count, sumDiff, avgDiff, s, freeInPeriod) }
+        item { PeriodBalanceCard(count, sumDiff, avgDiff, s, freeInPeriod, freeWeight) }
+
+        // Bilancio completo: quanto ha pesato ogni valore nel periodo
+        if (count > 0) {
+            item { PeriodTotalsCard(count, grossSum, goalSum, freeWeight, sumDiff, freeInPeriod, todayB) }
+        }
 
         // Andamento del saldo: se la linea torna verso lo zero, eccedenze e differenze si stanno pareggiando
         item {
@@ -150,7 +161,10 @@ fun HistoryScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenDay: (
             ChartCard(title = "Per pasto (media al giorno)", subtitle = "Eccedenza o differenza media di ogni pasto rispetto al suo obiettivo") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     dayOrder.forEach { type ->
-                        val grossAvg = closed.fold(0.0) { acc, d -> acc + d.slots.first { it.type == type }.gross.kcal } / count.coerceAtLeast(1)
+                        val grossTot = closed.fold(0.0) { acc, d -> acc + d.slots.first { it.type == type }.gross.kcal }
+                        val grossAvg = grossTot / count.coerceAtLeast(1)
+                        val slotTot = closed.fold(Totals()) { acc, d -> acc + d.slots.first { it.type == type }.gross }
+                        val diffTot = closed.fold(Totals()) { acc, d -> acc + d.slots.first { it.type == type }.diffNet }
                         val diffAvg = closed.fold(Totals()) { acc, d -> acc + d.slots.first { it.type == type }.diffNet } / count
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -164,7 +178,17 @@ fun HistoryScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenDay: (
                                 )
                                 DiffBadge(if (count > 0) diffAvg.kcal else 0.0, "kcal", tolerance = 5.0)
                             }
-                            if (count > 0) MacroDiffLine(diffAvg, Modifier.padding(start = 28.dp, top = 2.dp))
+                            if (count > 0) {
+                                MacroDiffLine(diffAvg, Modifier.padding(start = 28.dp, top = 2.dp))
+                                Text(
+                                    "Nel periodo: ${slotTot.kcal.fmt0()} kcal · P ${slotTot.protein.fmt0()} · " +
+                                        "C ${slotTot.carbs.fmt0()} · G ${slotTot.fat.fmt0()} · Fibre ${slotTot.fiber.fmt0()} g" +
+                                        " · saldo ${diffTot.kcal.signed0()} kcal",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = 28.dp, top = 2.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -195,7 +219,8 @@ fun HistoryScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenDay: (
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                "${d.gross.kcal.fmt0()} kcal · fibre ${d.gross.fiber.fmt1()} g · ${d.meals} past${if (d.meals == 1) "o" else "i"}",
+                                "${d.gross.kcal.fmt0()} kcal · P ${d.gross.protein.fmt0()} · C ${d.gross.carbs.fmt0()} · " +
+                                    "G ${d.gross.fat.fmt0()} · Fibre ${d.gross.fiber.fmt1()} g · ${d.meals} past${if (d.meals == 1) "o" else "i"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -208,6 +233,14 @@ fun HistoryScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenDay: (
                     }
                     Spacer(Modifier.height(4.dp))
                     MacroDiffLine(d.diffNet)
+                    val fw = d.gross - d.net
+                    if (fw.kcal > 0.5 || fw.kcal < -0.5) {
+                        Text(
+                            "Pasto libero: ${fw.kcal.signed0()} kcal non conteggiate nel saldo",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Green.Over,
+                        )
+                    }
                 }
             }
         }
@@ -215,7 +248,7 @@ fun HistoryScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenDay: (
 }
 
 @Composable
-private fun PeriodBalanceCard(count: Int, sum: Totals, avg: Totals, s: Settings, freeInPeriod: Int) {
+private fun PeriodBalanceCard(count: Int, sum: Totals, avg: Totals, s: Settings, freeInPeriod: Int, freeWeight: Totals) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -261,7 +294,8 @@ private fun PeriodBalanceCard(count: Int, sum: Totals, avg: Totals, s: Settings,
         Spacer(Modifier.height(10.dp))
         Text(
             "Calcolo al netto dei ${s.freeMealsPerWeek} pasti liberi concessi a settimana" +
-                (if (freeInPeriod > 0) " ($freeInPeriod nel periodo)" else "") + " · oggi escluso perché in corso",
+                (if (freeInPeriod > 0) " ($freeInPeriod nel periodo, ${freeWeight.kcal.signed0()} kcal non conteggiate)" else "") +
+                " · oggi escluso perché in corso",
             style = MaterialTheme.typography.labelSmall, color = Green.Mint,
         )
     }
@@ -388,6 +422,104 @@ private fun CumulativeChart(dailyDiffs: List<Double?>) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.Center).clip(CircleShape).background(Color.White).padding(8.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Tabella con i totali del periodo per ogni valore:
+ * consumato, obiettivo, peso dei pasti liberi (escluso dal saldo) e saldo netto.
+ */
+@Composable
+private fun PeriodTotalsCard(
+    count: Int,
+    gross: Totals,
+    goal: Totals,
+    freeWeight: Totals,
+    netDiff: Totals,
+    freeInPeriod: Int,
+    today: DayBalance?,
+) {
+    ChartCard(
+        title = "Totali del periodo",
+        subtitle = "Quanto ha pesato ogni valore in $count giorn${if (count == 1) "o" else "i"} conclus${if (count == 1) "o" else "i"}",
+    ) {
+        val cols = listOf("kcal", "Prot. g", "Carbo g", "Grassi g", "Fibre g")
+        fun Totals.cells() = listOf(kcal, protein, carbs, fat, fiber)
+        TableRow("", cols, header = true)
+        TableRow("Consumato", gross.cells().map { it.fmt0() }, bold = true)
+        TableRow("Obiettivo", goal.cells().map { it.fmt0() })
+        TableRow("Differenza totale", (gross - goal).cells().map { it.signed0() }, colorBySign = (gross - goal).cells())
+        if (freeInPeriod > 0) {
+            TableRow(
+                "di cui pasti liberi ($freeInPeriod)",
+                freeWeight.cells().map { it.signed0() },
+                colorBySign = freeWeight.cells(),
+            )
+        }
+        TableRow(
+            "Saldo netto",
+            netDiff.cells().map { it.signed0() },
+            bold = true,
+            colorBySign = netDiff.cells(),
+        )
+        TableRow("Media al giorno", (gross / count).cells().map { it.fmt0() })
+        if (freeInPeriod > 0) {
+            Text(
+                "Saldo netto = differenza totale meno il peso dei pasti liberi concessi.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        if (today != null) {
+            Text(
+                "Oggi (in corso, non incluso): ${today.gross.kcal.fmt0()} kcal · P ${today.gross.protein.fmt0()} · " +
+                    "C ${today.gross.carbs.fmt0()} · G ${today.gross.fat.fmt0()} · Fibre ${today.gross.fiber.fmt0()} g",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TableRow(
+    label: String,
+    values: List<String>,
+    header: Boolean = false,
+    bold: Boolean = false,
+    colorBySign: List<Double>? = null,
+) {
+    val style = when {
+        header -> MaterialTheme.typography.labelSmall
+        bold -> MaterialTheme.typography.labelLarge
+        else -> MaterialTheme.typography.labelMedium
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (bold) Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White) else Modifier)
+            .padding(vertical = 5.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = style, modifier = Modifier.weight(1.6f),
+            color = if (header) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+        values.forEachIndexed { i, v ->
+            val sign = colorBySign?.getOrNull(i)
+            Text(
+                v,
+                style = style,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                color = when {
+                    header -> MaterialTheme.colorScheme.onSurfaceVariant
+                    sign != null && sign > 0.5 -> Green.Over
+                    sign != null && sign < -0.5 -> Green.Under
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.weight(1f),
             )
         }
     }
