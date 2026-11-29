@@ -1,5 +1,15 @@
 package it.edoardo.mefood.ui
 
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
+import it.edoardo.mefood.ai.scanBarcode
+import it.edoardo.mefood.data.LibraryFood
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -94,6 +104,52 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     var showAdd by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showPicker by remember { mutableStateOf(false) }
+    var showFavorite by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
+    // Risultato del codice a barre da confermare: (titolo, alimento precompilato, sorgente)
+    var barcodeItem by remember { mutableStateOf<Triple<String, FoodItem, String>?>(null) }
+    var barcodeNote by remember { mutableStateOf<String?>(null) }
+    val foods by vm.libraryFoods.collectAsStateWithLifecycle()
+    val savedMeals by vm.libraryMeals.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    fun startScan() {
+        scope.launch {
+            try {
+                val code = scanBarcode(context) ?: return@launch
+                scanning = true
+                val (libFood, off) = vm.lookupBarcode(code)
+                when {
+                    libFood != null -> barcodeItem = Triple("Già nel tuo archivio", libFood.toItem(), "archivio:${libFood.id}")
+                    off != null -> barcodeItem = Triple(
+                        "Trovato su Open Food Facts",
+                        off.item.copy(grams = off.servingGrams ?: 100.0),
+                        "codice:$code",
+                    )
+                    else -> {
+                        barcodeNote = "Codice $code non trovato su Open Food Facts: inserisci i valori dall'etichetta."
+                        barcodeItem = Triple("Prodotto non trovato", FoodItem(name = "", grams = 100.0, kcal100 = 0.0,
+                            protein100 = 0.0, carbs100 = 0.0, sugar100 = 0.0, fat100 = 0.0, fiber100 = 0.0), "codice:$code")
+                    }
+                }
+            } catch (e: Exception) {
+                barcodeNote = e.message ?: "Lettura non riuscita"
+            } finally {
+                scanning = false
+            }
+        }
+    }
+
+    // Azione richiesta da fuori (pulsanti del Diario): apri archivio o scanner appena la scheda è pronta
+    LaunchedEffect(d.pendingAction) {
+        when (d.pendingAction) {
+            "archivio" -> showPicker = true
+            "codice" -> startScan()
+        }
+        if (d.pendingAction != null) vm.clearPendingAction()
+    }
 
     val close = {
         vm.discardDraft()
@@ -110,6 +166,11 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
                     IconButton(onClick = close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Indietro") }
                 },
                 actions = {
+                    if (d.items.isNotEmpty()) {
+                        IconButton(onClick = { showFavorite = true }) {
+                            Icon(Icons.Rounded.StarBorder, "Salva tra i pasti preferiti")
+                        }
+                    }
                     if (d.mealId != 0L) {
                         IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.Delete, "Elimina") }
                     }
@@ -201,6 +262,26 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
                     Spacer(Modifier.width(8.dp))
                     Text(if (d.analyzed) "Rianalizza con l'AI" else "Analizza con l'AI")
                 }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { showPicker = true }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.Inventory2, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Dal mio archivio")
+                    }
+                    OutlinedButton(onClick = { startScan() }, enabled = !scanning, modifier = Modifier.weight(1f)) {
+                        if (scanning) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.QrCodeScanner, null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("Codice a barre")
+                    }
+                }
+                barcodeNote?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = Green.Muted, modifier = Modifier.padding(top = 6.dp))
+                }
             }
 
             // Stato: analisi in corso / errore
@@ -257,10 +338,36 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
                         freePerWeek = settings.freeMealsPerWeek,
                     )
                 }
+                if (d.matches.isNotEmpty()) {
+                    item {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .background(MaterialTheme.colorScheme.secondaryContainer)
+                                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Inventory2, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "${d.matches.size} aliment${if (d.matches.size == 1) "o è" else "i sono"} nel tuo archivio: " +
+                                    "vuoi usare i tuoi valori?",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = vm::acceptAllMatches) { Text("Usa tutti") }
+                        }
+                    }
+                }
                 items(d.items, key = { it.id }) { item ->
                     Box(Modifier.animateItem()) {
                         ItemCard(
                             item = item,
+                            source = d.sources[item.id],
+                            match = d.matches[item.id]?.let { id -> foods.firstOrNull { it.id == id } },
+                            onUseMatch = { vm.acceptMatch(item.id) },
+                            onIgnoreMatch = { vm.ignoreMatch(item.id) },
                             onGrams = { g -> vm.setGrams(item.id, g) },
                             onName = { n -> vm.setItemName(item.id, n) },
                             onRemove = { vm.removeItem(item.id) },
@@ -282,7 +389,47 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
     }
 
     if (showAdd) {
-        AddItemDialog(onDismiss = { showAdd = false }, onAdd = { vm.addItem(it); showAdd = false })
+        AddItemDialog(onDismiss = { showAdd = false }, onAdd = { vm.addItem(it, "manuale"); showAdd = false })
+    }
+    barcodeItem?.let { (title, item, source) ->
+        AddItemDialog(
+            title = title,
+            initial = item,
+            note = if (source.startsWith("codice:")) "Codice ${source.removePrefix("codice:")} · i valori si salvano come verificati" else "Valori del tuo archivio",
+            onDismiss = { barcodeItem = null },
+            onAdd = { vm.addItem(it, source); barcodeItem = null; barcodeNote = null },
+        )
+    }
+    if (showPicker) {
+        LibraryPickerDialog(
+            foods = foods,
+            meals = savedMeals,
+            mealType = d.mealType,
+            onPickFood = vm::addFromLibrary,
+            onPickMeal = vm::addSavedMeal,
+            onDismiss = { showPicker = false },
+        )
+    }
+    if (showFavorite) {
+        var favName by remember { mutableStateOf(d.title) }
+        AlertDialog(
+            onDismissRequest = { showFavorite = false },
+            title = { Text("Salva tra i pasti preferiti") },
+            text = {
+                Column {
+                    Text(
+                        "Lo ritrovi in \"Dal mio archivio\" e lo reinserisci con un tocco.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(favName, { favName = it }, label = { Text("Nome") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.saveFavorite(favName); showFavorite = false }) { Text("Salva") }
+            },
+            dismissButton = { TextButton(onClick = { showFavorite = false }) { Text("Annulla") } },
+        )
     }
     if (confirmDelete) {
         AlertDialog(
@@ -407,7 +554,16 @@ private fun Macro(label: String, grams: Double) {
 private fun Double.gramsText(): String = if (this % 1.0 == 0.0) this.toLong().toString() else this.fmt1()
 
 @Composable
-private fun ItemCard(item: FoodItem, onGrams: (Double) -> Unit, onName: (String) -> Unit, onRemove: () -> Unit) {
+private fun ItemCard(
+    item: FoodItem,
+    source: String?,
+    match: LibraryFood?,
+    onUseMatch: () -> Unit,
+    onIgnoreMatch: () -> Unit,
+    onGrams: (Double) -> Unit,
+    onName: (String) -> Unit,
+    onRemove: () -> Unit,
+) {
     val t = item.totals()
     var text by remember(item.id, item.grams) { mutableStateOf(item.grams.gramsText()) }
     Card(
@@ -433,6 +589,34 @@ private fun ItemCard(item: FoodItem, onGrams: (Double) -> Unit, onName: (String)
                 }
                 IconButton(onClick = onRemove) {
                     Icon(Icons.Rounded.Close, "Rimuovi", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            SourceChip(source)
+            if (match != null) {
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small)
+                        .background(Color.White)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        "Nel tuo archivio: ${match.name}" + if (match.verified) " (verificato)" else "",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Text(
+                        "Tuoi valori per 100 g: ${match.kcal100.fmt0()} kcal · P ${match.protein100.fmt1()} · " +
+                            "C ${match.carbs100.fmt1()} · G ${match.fat100.fmt1()} · Fibre ${match.fiber100.fmt1()}\n" +
+                            "Stima AI: ${item.kcal100.fmt0()} kcal · P ${item.protein100.fmt1()} · " +
+                            "C ${item.carbs100.fmt1()} · G ${item.fat100.fmt1()} · Fibre ${item.fiber100.fmt1()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row {
+                        TextButton(onClick = onUseMatch) { Text("Usa i miei valori") }
+                        TextButton(onClick = onIgnoreMatch) { Text("Tieni la stima") }
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -461,21 +645,30 @@ private fun ItemCard(item: FoodItem, onGrams: (Double) -> Unit, onName: (String)
 }
 
 @Composable
-private fun AddItemDialog(onDismiss: () -> Unit, onAdd: (FoodItem) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var grams by remember { mutableStateOf("100") }
-    var kcal by remember { mutableStateOf("") }
-    var prot by remember { mutableStateOf("") }
-    var carb by remember { mutableStateOf("") }
-    var fat by remember { mutableStateOf("") }
-    var fib by remember { mutableStateOf("") }
+private fun AddItemDialog(
+    onDismiss: () -> Unit,
+    onAdd: (FoodItem) -> Unit,
+    title: String = "Aggiungi alimento",
+    initial: FoodItem? = null,
+    note: String? = null,
+) {
+    fun Double.input() = if (this == 0.0) "" else gramsText()
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var grams by remember { mutableStateOf(initial?.grams?.gramsText() ?: "100") }
+    var kcal by remember { mutableStateOf(initial?.kcal100?.input() ?: "") }
+    var prot by remember { mutableStateOf(initial?.protein100?.input() ?: "") }
+    var carb by remember { mutableStateOf(initial?.carbs100?.input() ?: "") }
+    var sug by remember { mutableStateOf(initial?.sugar100?.input() ?: "") }
+    var fat by remember { mutableStateOf(initial?.fat100?.input() ?: "") }
+    var fib by remember { mutableStateOf(initial?.fiber100?.input() ?: "") }
     fun String.num() = replace(",", ".").toDoubleOrNull() ?: 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Aggiungi alimento") },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 OutlinedTextField(name, { name = it }, label = { Text("Nome") }, singleLine = true)
                 NumField("Grammi", grams) { grams = it }
                 Text("Valori per 100 g (dall'etichetta)", style = MaterialTheme.typography.labelMedium)
@@ -488,6 +681,7 @@ private fun AddItemDialog(onDismiss: () -> Unit, onAdd: (FoodItem) -> Unit) {
                     NumField("Grassi", fat, Modifier.weight(1f)) { fat = it }
                     NumField("Fibre", fib, Modifier.weight(1f)) { fib = it }
                 }
+                NumField("di cui zuccheri", sug) { sug = it }
             }
         },
         confirmButton = {
@@ -497,7 +691,7 @@ private fun AddItemDialog(onDismiss: () -> Unit, onAdd: (FoodItem) -> Unit) {
                     onAdd(
                         FoodItem(
                             name = name.trim(), grams = grams.num(), kcal100 = kcal.num(),
-                            protein100 = prot.num(), carbs100 = carb.num(), sugar100 = 0.0,
+                            protein100 = prot.num(), carbs100 = carb.num(), sugar100 = sug.num(),
                             fat100 = fat.num(), fiber100 = fib.num(),
                         ),
                     )
@@ -623,4 +817,22 @@ private fun DateTimeRow(timestamp: Long, onChange: (Long) -> Unit) {
                 dt.hour, dt.minute, true).show()
         }) { Text("Ora") }
     }
+}
+
+/** Da dove arrivano i valori dell'alimento. */
+@Composable
+private fun SourceChip(source: String?) {
+    val (label, color) = when {
+        source == null || source == "ai" || source == "pasto" -> return
+        source.startsWith("archivio:") -> "dal tuo archivio" to MaterialTheme.colorScheme.primary
+        source.startsWith("codice:") -> "codice a barre · verificato" to Green.Forest
+        source == "manuale" -> "inserito a mano · verificato" to Green.Forest
+        else -> return
+    }
+    Text(
+        label,
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+        modifier = Modifier.padding(top = 2.dp),
+    )
 }

@@ -19,9 +19,12 @@ import java.util.zip.ZipOutputStream
  * Il file si salva tramite il selettore di Android: lì compaiono anche Google Drive e OneDrive.
  */
 object Backup {
-    private const val FORMAT_VERSION = 1
+    /** 2 = con archivio alimenti e pasti preferiti (0.3.0). I backup formato 1 si ripristinano ancora. */
+    private const val FORMAT_VERSION = 2
 
-    suspend fun exportZip(context: Context, dao: MealDao, target: Uri): Int = withContext(Dispatchers.IO) {
+    suspend fun exportZip(context: Context, db: AppDatabase, target: Uri): Int = withContext(Dispatchers.IO) {
+        val dao = db.mealDao()
+        val lib = db.libraryDao()
         val meals = dao.allMeals()
         val arr = JSONArray()
         meals.forEach { m ->
@@ -53,6 +56,16 @@ object Backup {
             .put("format", FORMAT_VERSION)
             .put("exportedAt", Instant.now().toString())
             .put("meals", arr)
+            .put("library", JSONArray().also { a -> lib.allFoods().forEach { a.put(foodToJson(it)) } })
+            .put("savedMeals", JSONArray().also { a ->
+                lib.allMeals().forEach { m ->
+                    a.put(
+                        JSONObject().put("name", m.name).put("mealType", m.mealType)
+                            .put("items", JSONArray(m.itemsJson))
+                            .put("useCount", m.useCount).put("lastUsed", m.lastUsed),
+                    )
+                }
+            })
 
         context.contentResolver.openOutputStream(target, "wt")?.use { os ->
             ZipOutputStream(os.buffered()).use { zip ->
@@ -70,7 +83,9 @@ object Backup {
     }
 
     /** Ripristina un backup sostituendo tutti i dati attuali. Restituisce il numero di pasti. */
-    suspend fun importZip(context: Context, dao: MealDao, source: Uri): Int = withContext(Dispatchers.IO) {
+    suspend fun importZip(context: Context, db: AppDatabase, source: Uri): Int = withContext(Dispatchers.IO) {
+        val dao = db.mealDao()
+        val lib = db.libraryDao()
         val photosDir = Photos.photosDir(context)
         var json: String? = null
         context.contentResolver.openInputStream(source)?.use { input ->
@@ -120,6 +135,26 @@ object Backup {
             }
             dao.saveMeal(meal, items)
         }
+        // Archivio (presente dai backup della 0.3.0 in poi)
+        root.optJSONArray("library")?.let { libArr ->
+            lib.deleteAllFoods()
+            for (i in 0 until libArr.length()) lib.insertFood(foodFromJson(libArr.getJSONObject(i)))
+        }
+        root.optJSONArray("savedMeals")?.let { sm ->
+            lib.deleteAllMeals()
+            for (i in 0 until sm.length()) {
+                val o = sm.getJSONObject(i)
+                lib.insertMeal(
+                    LibraryMeal(
+                        name = o.optString("name", "Pasto"),
+                        mealType = o.optString("mealType", MealType.SNACK.key),
+                        itemsJson = (o.optJSONArray("items") ?: JSONArray()).toString(),
+                        useCount = o.optInt("useCount", 0),
+                        lastUsed = o.optLong("lastUsed", 0),
+                    ),
+                )
+            }
+        }
         arr.length()
     }
 
@@ -153,6 +188,31 @@ object Backup {
             it.write(sb.toString().toByteArray(Charsets.UTF_8))
         } ?: throw IllegalStateException("Impossibile scrivere il file")
         meals.size
+    }
+
+    private fun foodToJson(f: LibraryFood) = JSONObject()
+        .put("name", f.name).put("kcal100", f.kcal100).put("protein100", f.protein100)
+        .put("carbs100", f.carbs100).put("sugar100", f.sugar100).put("fat100", f.fat100)
+        .put("fiber100", f.fiber100).put("usualGrams", f.usualGrams).put("verified", f.verified)
+        .put("source", f.source).put("barcode", f.barcode ?: JSONObject.NULL)
+        .put("useCount", f.useCount).put("lastUsed", f.lastUsed)
+        .put("countBreakfast", f.countBreakfast).put("countLunch", f.countLunch)
+        .put("countSnack", f.countSnack).put("countDinner", f.countDinner)
+
+    private fun foodFromJson(o: JSONObject): LibraryFood {
+        val name = o.optString("name", "Alimento")
+        return LibraryFood(
+            name = name, normName = FoodMatch.norm(name),
+            kcal100 = o.optDouble("kcal100", 0.0), protein100 = o.optDouble("protein100", 0.0),
+            carbs100 = o.optDouble("carbs100", 0.0), sugar100 = o.optDouble("sugar100", 0.0),
+            fat100 = o.optDouble("fat100", 0.0), fiber100 = o.optDouble("fiber100", 0.0),
+            usualGrams = o.optDouble("usualGrams", 100.0), verified = o.optBoolean("verified", false),
+            source = o.optString("source", "ai"),
+            barcode = if (o.isNull("barcode")) null else o.optString("barcode"),
+            useCount = o.optInt("useCount", 0), lastUsed = o.optLong("lastUsed", 0),
+            countBreakfast = o.optInt("countBreakfast", 0), countLunch = o.optInt("countLunch", 0),
+            countSnack = o.optInt("countSnack", 0), countDinner = o.optInt("countDinner", 0),
+        )
     }
 
     private fun String.csv() = replace(";", ",").replace("\n", " ")

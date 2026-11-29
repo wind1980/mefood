@@ -34,12 +34,26 @@ Ogni modifica su `main` viene compilata da GitHub Actions e pubblicata come nuov
 - **Storico**: saldo del periodo, grafico del saldo cumulativo (se torna verso lo zero eccedenze e
   differenze si pareggiano), medie per nutriente e per pasto. Il giorno in corso non entra nel saldo.
 
+## Archivio alimenti
+- Ogni alimento dei pasti salvati entra da solo nell'archivio (valori per 100 g, porzione abituale, frequenza
+  per tipo di pasto). Una voce già presente non viene duplicata.
+- **Dal mio archivio** (menu + del Diario o nella scheda del pasto): suggerimenti "di solito a colazione…",
+  ricerca, più aggiunte in una volta; anche i **pasti preferiti** salvati con la stella.
+- Dopo l'analisi di una foto, gli alimenti che somigliano a voci dell'archivio vengono segnalati: si sceglie
+  "Usa i miei valori" o "Tieni la stima" (o "Usa tutti").
+- **Codice a barre**: scanner di Google Play Services, poi ricerca nell'archivio e su Open Food Facts; i valori
+  si confermano e si salvano come verificati.
+- Voci **verificate** (a mano, codice a barre, corrette in Archivio) non vengono mai sovrascritte dall'AI.
+- Impostazioni → Archivio: correggere, unire doppioni, eliminare. Le modifiche non cambiano i pasti già registrati.
+
 ## Backup
-- **Salva backup completo (.zip)**: pasti + foto. Nel selettore di Android scegli Google Drive o OneDrive.
+- **Salva backup completo (.zip)**: pasti, foto, archivio alimenti e pasti preferiti. Nel selettore di Android scegli Google Drive o OneDrive.
 - **Ripristina**: sostituisce i dati attuali con quelli del backup.
 - **Esporta CSV**: una riga per alimento, si apre in Excel o Google Fogli.
 
 ## Versioni
+- **0.3.0** – archivio alimenti automatico, pasti preferiti, conferma dei valori dell'archivio dopo l'AI,
+  codice a barre con Open Food Facts, gestione archivio, archivio nel backup (DB v3).
 - **0.2.2** – Storico: totali del periodo per ogni valore (consumato, obiettivo, differenza, peso dei
   pasti liberi, saldo netto, media), totali per pasto e valori completi per ogni giorno.
 - **0.2.1** – spunta "libero" su ogni pasto del Diario, pulsante di modifica, data/ora e nomi degli
@@ -52,6 +66,5 @@ Ogni modifica su `main` viene compilata da GitHub Actions e pubblicata come nuov
 
 ## Prossimi passi possibili
 - Valori nutrizionali da banca dati (CREA, Open Food Facts) invece che stimati dall'AI.
-- Lettura del codice a barre per i prodotti confezionati.
 - Backup automatico su Google Drive.
 - Altri fornitori AI (Claude) selezionabili nelle impostazioni.

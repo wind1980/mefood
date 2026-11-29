@@ -6,6 +6,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import it.edoardo.mefood.App
 import it.edoardo.mefood.ai.Gemini
+import it.edoardo.mefood.ai.OffProduct
+import it.edoardo.mefood.ai.OpenFoodFacts
+import it.edoardo.mefood.data.FoodMatch
+import it.edoardo.mefood.data.LibraryFood
+import it.edoardo.mefood.data.LibraryMeal
+import it.edoardo.mefood.data.itemsToJson
 import it.edoardo.mefood.ai.PlanValues
 import it.edoardo.mefood.data.Balance
 import it.edoardo.mefood.data.DayBalance
@@ -53,6 +59,12 @@ data class Draft(
     val confidence: String = "",
     val aiComment: String = "",
     val isFree: Boolean = false,
+    /** Provenienza di ogni alimento (per id): ai, manuale, codice:<ean>, archivio:<id>. */
+    val sources: Map<Long, String> = emptyMap(),
+    /** Alimenti dell'AI che somigliano a uno dell'archivio: in attesa di conferma (id alimento → id archivio). */
+    val matches: Map<Long, Long> = emptyMap(),
+    /** Azione da avviare all'apertura della scheda: "archivio" o "codice". */
+    val pendingAction: String? = null,
     val loadingPhoto: Boolean = false,
     val analyzing: Boolean = false,
     val analyzed: Boolean = false,
@@ -64,6 +76,13 @@ data class Draft(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as App
     private val dao = app.db.mealDao()
+    private val lib = app.db.libraryDao()
+
+    /** Archivio personale: alimenti (più usati prima) e pasti preferiti. */
+    val libraryFoods: StateFlow<List<LibraryFood>> = lib.foods()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val libraryMeals: StateFlow<List<LibraryMeal>> = lib.meals()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _settings = MutableStateFlow(app.prefs.load())
     val settings: StateFlow<Settings> = _settings.asStateFlow()
@@ -182,6 +201,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         analyzed = true,
                         title = res.title,
                         items = res.items,
+                        sources = res.items.associate { i -> i.id to "ai" },
+                        matches = findMatches(res.items),
                         confidence = res.confidence,
                         aiComment = res.comment,
                         error = if (res.items.isEmpty()) res.comment.ifBlank { "Nessun alimento riconosciuto." } else null,
@@ -217,9 +238,167 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeItem(itemId: Long) = _draft.update { d -> d.copy(items = d.items.filterNot { it.id == itemId }) }
 
-    fun addItem(item: FoodItem) = _draft.update { d ->
+    fun addItem(item: FoodItem, source: String = "manuale") = _draft.update { d ->
         val newId = (d.items.minOfOrNull { it.id } ?: 0L).coerceAtMost(0L) - 1
-        d.copy(items = d.items + item.copy(id = newId), analyzed = true, error = null)
+        d.copy(
+            items = d.items + item.copy(id = newId),
+            sources = d.sources + (newId to source),
+            analyzed = true,
+            error = null,
+        )
+    }
+
+    // ---- Archivio ----
+
+    /** Per ogni alimento stimato dall'AI cerca un alimento simile già in archivio con valori diversi. */
+    private fun findMatches(items: List<FoodItem>): Map<Long, Long> {
+        val foods = libraryFoods.value
+        return items.mapNotNull { i ->
+            FoodMatch.best(i.name, foods)?.takeIf { !it.sameValuesAs(i) }?.let { i.id to it.id }
+        }.toMap()
+    }
+
+    /** Conferma: l'alimento prende nome e valori dell'archivio, i grammi restano quelli stimati. */
+    fun acceptMatch(itemId: Long) = _draft.update { d ->
+        val food = libraryFoods.value.firstOrNull { it.id == d.matches[itemId] } ?: return@update d.copy(matches = d.matches - itemId)
+        d.copy(
+            items = d.items.map { if (it.id == itemId) food.toItem(grams = it.grams, tempId = it.id) else it },
+            sources = d.sources + (itemId to "archivio:${food.id}"),
+            matches = d.matches - itemId,
+        )
+    }
+
+    fun acceptAllMatches() = _draft.value.matches.keys.toList().forEach { acceptMatch(it) }
+    fun ignoreMatch(itemId: Long) = _draft.update { it.copy(matches = it.matches - itemId) }
+
+    fun addFromLibrary(food: LibraryFood) = addItem(food.toItem(), "archivio:${food.id}")
+
+    fun addSavedMeal(m: LibraryMeal) {
+        m.items().forEach { i ->
+            val match = libraryFoods.value.firstOrNull { it.normName == FoodMatch.norm(i.name) }
+            addItem(i, if (match != null) "archivio:${match.id}" else "manuale")
+        }
+        _draft.update { if (it.title.isBlank()) it.copy(title = m.name) else it }
+        viewModelScope.launch { lib.updateMeal(m.copy(useCount = m.useCount + 1, lastUsed = System.currentTimeMillis())) }
+    }
+
+    fun startFromLibrary(preset: MealType? = null, action: String = "archivio") {
+        _draft.value = Draft(timestamp = newTimestamp(), mealType = typeFor(preset), pendingAction = action)
+    }
+
+    fun requestAction(action: String) = _draft.update { it.copy(pendingAction = action) }
+    fun clearPendingAction() = _draft.update { it.copy(pendingAction = null) }
+
+    /** Codice a barre: prima l'archivio, poi Open Food Facts. */
+    suspend fun lookupBarcode(code: String): Pair<LibraryFood?, OffProduct?> {
+        lib.byBarcode(code)?.let { return it to null }
+        return null to OpenFoodFacts.lookup(code)
+    }
+
+    fun saveFavorite(name: String) {
+        val d = _draft.value
+        if (d.items.isEmpty()) return
+        viewModelScope.launch {
+            lib.insertMeal(
+                LibraryMeal(
+                    name = name.ifBlank { d.title.ifBlank { "Pasto preferito" } },
+                    mealType = d.mealType.key,
+                    itemsJson = itemsToJson(d.items),
+                    useCount = 0,
+                    lastUsed = System.currentTimeMillis(),
+                ),
+            )
+            _message.value = "Salvato tra i pasti preferiti"
+        }
+    }
+
+    /**
+     * Aggiorna l'archivio con gli alimenti di un pasto salvato.
+     * - Alimento nuovo: entra in archivio (verificato se inserito a mano o da codice a barre).
+     * - Alimento già presente: si aggiornano grammi abituali e frequenza; i valori cambiano solo se
+     *   il nuovo dato è verificato (manuale/codice), mai per una stima dell'AI.
+     */
+    private suspend fun updateLibrary(d: Draft) {
+        val now = System.currentTimeMillis()
+        val isNew = d.mealId == 0L
+        for (item in d.items) {
+            if (item.name.isBlank()) continue
+            val src = d.sources[item.id] ?: "pasto"
+            val verifiedNow = src == "manuale" || src.startsWith("codice:")
+            val code = if (src.startsWith("codice:")) src.removePrefix("codice:") else null
+            val libId = if (src.startsWith("archivio:")) src.removePrefix("archivio:").toLongOrNull() else null
+            val norm = FoodMatch.norm(item.name)
+            val existing = libId?.let { lib.byId(it) } ?: lib.byNorm(norm)
+            if (existing == null) {
+                lib.insertFood(
+                    LibraryFood(
+                        name = item.name.trim(), normName = norm,
+                        kcal100 = item.kcal100, protein100 = item.protein100, carbs100 = item.carbs100,
+                        sugar100 = item.sugar100, fat100 = item.fat100, fiber100 = item.fiber100,
+                        usualGrams = item.grams, verified = verifiedNow,
+                        source = when {
+                            code != null -> "codice"
+                            src == "manuale" -> "manuale"
+                            else -> "ai"
+                        },
+                        barcode = code, useCount = 0, lastUsed = now,
+                    ).withUse(d.mealType, item.grams, now),
+                )
+            } else {
+                var f = existing
+                if (verifiedNow && !existing.sameValuesAs(item)) {
+                    f = f.copy(
+                        kcal100 = item.kcal100, protein100 = item.protein100, carbs100 = item.carbs100,
+                        sugar100 = item.sugar100, fat100 = item.fat100, fiber100 = item.fiber100,
+                        verified = true,
+                    )
+                }
+                if (verifiedNow) f = f.copy(verified = true)
+                if (code != null && f.barcode == null) f = f.copy(barcode = code)
+                if (isNew) f = f.withUse(d.mealType, item.grams, now)
+                lib.updateFood(f)
+            }
+        }
+    }
+
+    fun updateLibraryFood(f: LibraryFood) = viewModelScope.launch {
+        val norm = FoodMatch.norm(f.name)
+        val clash = lib.byNorm(norm)
+        if (clash != null && clash.id != f.id) {
+            _message.value = "Esiste già \"${clash.name}\": usa \"Unisci a un altro\""
+            return@launch
+        }
+        lib.updateFood(f.copy(name = f.name.trim(), normName = norm, verified = true))
+        _message.value = "Alimento aggiornato"
+    }
+
+    fun deleteLibraryFood(id: Long) = viewModelScope.launch {
+        lib.deleteFood(id)
+        _message.value = "Alimento eliminato dall'archivio"
+    }
+
+    /** Unisce due voci doppie: resta [into], con le frequenze sommate. */
+    fun mergeLibraryFoods(fromId: Long, intoId: Long) = viewModelScope.launch {
+        val from = lib.byId(fromId) ?: return@launch
+        val into = lib.byId(intoId) ?: return@launch
+        lib.updateFood(
+            into.copy(
+                useCount = into.useCount + from.useCount,
+                lastUsed = maxOf(into.lastUsed, from.lastUsed),
+                countBreakfast = into.countBreakfast + from.countBreakfast,
+                countLunch = into.countLunch + from.countLunch,
+                countSnack = into.countSnack + from.countSnack,
+                countDinner = into.countDinner + from.countDinner,
+                barcode = into.barcode ?: from.barcode,
+            ),
+        )
+        lib.deleteFood(fromId)
+        _message.value = "Unito a \"${into.name}\""
+    }
+
+    fun deleteSavedMeal(id: Long) = viewModelScope.launch {
+        lib.deleteMeal(id)
+        _message.value = "Pasto preferito eliminato"
     }
 
     fun saveDraft(onDone: () -> Unit) {
@@ -243,6 +422,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ),
                 d.items,
             )
+            runCatching { updateLibrary(d) }
             _message.value = if (d.mealId == 0L) "Pasto salvato" else "Pasto aggiornato"
             onDone()
         }
@@ -287,8 +467,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return Gemini.analyzePlan(s.apiKey, s.model, bytes, mime)
     }
 
-    fun exportBackup(uri: Uri) = runBackup { "Backup salvato: ${Backup.exportZip(getApplication(), dao, uri)} pasti" }
-    fun importBackup(uri: Uri) = runBackup { "Ripristinati ${Backup.importZip(getApplication(), dao, uri)} pasti" }
+    fun exportBackup(uri: Uri) = runBackup { "Backup salvato: ${Backup.exportZip(getApplication(), app.db, uri)} pasti" }
+    fun importBackup(uri: Uri) = runBackup { "Ripristinati ${Backup.importZip(getApplication(), app.db, uri)} pasti" }
     fun exportCsv(uri: Uri) = runBackup { "CSV esportato: ${Backup.exportCsv(getApplication(), dao, uri)} pasti" }
 
     private fun runBackup(block: suspend () -> String) {

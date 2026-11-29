@@ -17,10 +17,16 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -36,6 +42,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +67,7 @@ import androidx.navigation.compose.rememberNavController
 import it.edoardo.mefood.ai.Photos
 import it.edoardo.mefood.data.MealType
 import it.edoardo.mefood.ui.HistoryScreen
+import it.edoardo.mefood.ui.LibraryScreen
 import it.edoardo.mefood.ui.MainViewModel
 import it.edoardo.mefood.ui.ReviewScreen
 import it.edoardo.mefood.ui.SettingsScreen
@@ -136,6 +144,7 @@ private fun MeFoodApp(vm: MainViewModel = viewModel()) {
     // Al primo avvio, senza chiave API, si parte dalle impostazioni.
     val startRoute = remember { if (settings.apiKey.isBlank()) "settings" else "today" }
     val onTabs = route in tabs.map { it.route }
+    var moreOpen by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         containerColor = Color.White,
@@ -162,14 +171,28 @@ private fun MeFoodApp(vm: MainViewModel = viewModel()) {
         floatingActionButton = {
             AnimatedVisibility(route == "today", enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Altri modi di inserire un pasto: si aprono con il pulsante "Altro"
+                    AnimatedVisibility(moreOpen, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FabOption("Dal mio archivio", Icons.Rounded.Inventory2) {
+                                moreOpen = false; vm.startFromLibrary(action = "archivio"); nav.navigate("review")
+                            }
+                            FabOption("Codice a barre", Icons.Rounded.QrCodeScanner) {
+                                moreOpen = false; vm.startFromLibrary(action = "codice"); nav.navigate("review")
+                            }
+                            FabOption("Dalla galleria", Icons.Rounded.PhotoLibrary) {
+                                moreOpen = false
+                                gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                            FabOption("Descrivi a parole", Icons.Rounded.EditNote) {
+                                moreOpen = false; vm.startFromText(); nav.navigate("review")
+                            }
+                        }
+                    }
                     SmallFloatingActionButton(
-                        onClick = { vm.startFromText(); nav.navigate("review") },
+                        onClick = { moreOpen = !moreOpen },
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    ) { Icon(Icons.Rounded.EditNote, "Descrivi a parole") }
-                    SmallFloatingActionButton(
-                        onClick = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    ) { Icon(Icons.Rounded.PhotoLibrary, "Dalla galleria") }
+                    ) { Icon(if (moreOpen) Icons.Rounded.Close else Icons.Rounded.Add, "Altri modi di inserire") }
                     ExtendedFloatingActionButton(
                         onClick = { openCamera(null) },
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -201,8 +224,27 @@ private fun MeFoodApp(vm: MainViewModel = viewModel()) {
             composable("history") {
                 HistoryScreen(vm, padding, onOpenDay = { d -> vm.selectDay(d); goTab("today") })
             }
-            composable("settings") { SettingsScreen(vm, padding) }
+            composable("settings") { SettingsScreen(vm, padding, onOpenLibrary = { nav.navigate("library") }) }
+            composable("library") { LibraryScreen(vm, onBack = { nav.popBackStack() }) }
             composable("review") { ReviewScreen(vm, onClose = { nav.popBackStack() }) }
+        }
+    }
+}
+
+@Composable
+private fun FabOption(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = Color.White,
+            shadowElevation = 3.dp,
+            onClick = onClick,
+        ) {
+            Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        SmallFloatingActionButton(onClick = onClick, containerColor = MaterialTheme.colorScheme.primaryContainer) {
+            Icon(icon, label)
         }
     }
 }

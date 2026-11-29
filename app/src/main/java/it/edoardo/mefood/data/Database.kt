@@ -126,9 +126,14 @@ abstract class MealDao {
     }
 }
 
-@Database(entities = [Meal::class, FoodItem::class], version = 2, exportSchema = false)
+@Database(
+    entities = [Meal::class, FoodItem::class, LibraryFood::class, LibraryMeal::class],
+    version = 3,
+    exportSchema = false,
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun mealDao(): MealDao
+    abstract fun libraryDao(): LibraryDao
 
     companion object {
         /** 1 → 2 (0.2.0): aggiunto il flag "pasto libero". */
@@ -138,9 +143,31 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** 2 → 3 (0.3.0): archivio personale di alimenti e pasti preferiti. */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `library_foods` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `normName` TEXT NOT NULL, " +
+                        "`kcal100` REAL NOT NULL, `protein100` REAL NOT NULL, `carbs100` REAL NOT NULL, " +
+                        "`sugar100` REAL NOT NULL, `fat100` REAL NOT NULL, `fiber100` REAL NOT NULL, " +
+                        "`usualGrams` REAL NOT NULL, `verified` INTEGER NOT NULL, `source` TEXT NOT NULL, `barcode` TEXT, " +
+                        "`useCount` INTEGER NOT NULL, `lastUsed` INTEGER NOT NULL, `countBreakfast` INTEGER NOT NULL, " +
+                        "`countLunch` INTEGER NOT NULL, `countSnack` INTEGER NOT NULL, `countDinner` INTEGER NOT NULL)",
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_library_foods_normName` ON `library_foods` (`normName`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_library_foods_barcode` ON `library_foods` (`barcode`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `library_meals` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `mealType` TEXT NOT NULL, " +
+                        "`itemsJson` TEXT NOT NULL, `useCount` INTEGER NOT NULL, `lastUsed` INTEGER NOT NULL)",
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "mefood.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Visibility
@@ -61,7 +62,7 @@ import it.edoardo.mefood.ai.PlanValues
 import java.time.LocalDate
 
 @Composable
-fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues) {
+fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenLibrary: () -> Unit) {
     val saved by vm.settings.collectAsStateWithLifecycle()
     var apiKey by remember(saved) { mutableStateOf(saved.apiKey) }
     var model by remember(saved) { mutableStateOf(saved.model) }
@@ -248,9 +249,20 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues) {
 
         Button(onClick = { save() }, modifier = Modifier.fillMaxWidth()) { Text("Salva impostazioni") }
 
+        Section(Icons.Rounded.Inventory2, "Archivio alimenti") {
+            val nFoods by vm.libraryFoods.collectAsStateWithLifecycle()
+            val nMeals by vm.libraryMeals.collectAsStateWithLifecycle()
+            Text(
+                "${nFoods.size} alimenti e ${nMeals.size} pasti preferiti. Si riempie da solo con i pasti salvati.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ActionRow(Icons.Rounded.Inventory2, "Apri e gestisci l'archivio", onOpenLibrary)
+        }
+
         Section(Icons.Rounded.CloudUpload, "Backup") {
             Text(
-                "Il backup contiene tutti i pasti e le foto. Nella finestra di salvataggio puoi scegliere " +
+                "Il backup contiene pasti, foto, archivio alimenti, pasti preferiti. Nella finestra di salvataggio puoi scegliere " +
                     "Google Drive o OneDrive (se le app sono installate sul telefono).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -267,7 +279,7 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues) {
         }
 
         Text(
-            "MeFood 0.2.2 · le stime dell'AI sono indicative",
+            "MeFood 0.3.0 · le stime dell'AI sono indicative",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally),
