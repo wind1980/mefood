@@ -33,6 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
@@ -217,4 +221,25 @@ fun PulsingIcon(icon: ImageVector, modifier: Modifier = Modifier) {
     ) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
     }
+}
+
+/**
+ * Mantiene visibile un campo di testo quando si apre la tastiera:
+ * appena il campo ha il focus e la tastiera è comparsa, scorre il contenuto fino al campo.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+fun Modifier.keepVisibleWhenFocused(): Modifier = composed {
+    val requester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val imeVisible = androidx.compose.foundation.layout.WindowInsets.isImeVisible
+    LaunchedEffect(focused, imeVisible) {
+        if (focused) {
+            // Attende che la tastiera abbia finito di ridimensionare lo schermo
+            kotlinx.coroutines.delay(if (imeVisible) 150 else 400)
+            requester.bringIntoView()
+        }
+    }
+    this
+        .bringIntoViewRequester(requester)
+        .onFocusChanged { focused = it.isFocused }
 }

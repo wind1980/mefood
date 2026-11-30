@@ -52,6 +52,8 @@ Ogni modifica su `main` viene compilata da GitHub Actions e pubblicata come nuov
 - **Esporta CSV**: una riga per alimento, si apre in Excel o Google Fogli.
 
 ## Versioni
+- **0.3.1** – i campi di testo restano visibili sopra la tastiera (scheda pasto, impostazioni, archivio);
+  con "Descrivi a parole" il cursore è subito nella descrizione.
 - **0.3.0** – archivio alimenti automatico, pasti preferiti, conferma dei valori dell'archivio dopo l'AI,
   codice a barre con Open Food Facts, gestione archivio, archivio nel backup (DB v3).
 - **0.2.2** – Storico: totali del periodo per ogni valore (consumato, obiettivo, differenza, peso dei

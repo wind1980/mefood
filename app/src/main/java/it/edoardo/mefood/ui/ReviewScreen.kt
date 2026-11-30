@@ -1,5 +1,11 @@
 package it.edoardo.mefood.ui
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.StarBorder
@@ -96,7 +102,7 @@ import it.edoardo.mefood.ui.theme.Green
 import it.edoardo.mefood.ui.theme.NumberStyle
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
     val d by vm.draft.collectAsStateWithLifecycle()
@@ -157,7 +163,18 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
     }
     BackHandler { close() }
 
+    // La scheda si accorcia sopra la tastiera; il pulsante Salva si nasconde mentre si scrive
+    val imeVisible = WindowInsets.isImeVisible
+    val noteFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        // "Descrivi a parole": cursore subito nel campo descrizione
+        if (d.mealId == 0L && d.photoPath == null && !d.loadingPhoto && d.items.isEmpty() && d.pendingAction == null) {
+            runCatching { noteFocus.requestFocus() }
+        }
+    }
+
     Scaffold(
+        modifier = Modifier.imePadding(),
         containerColor = Color.White,
         topBar = {
             TopAppBar(
@@ -179,7 +196,7 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
             )
         },
         bottomBar = {
-            AnimatedVisibility(visible = d.items.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(visible = d.items.isNotEmpty() && !imeVisible, enter = fadeIn(), exit = fadeOut()) {
                 Box(Modifier.background(Color.White).navigationBarsPadding().padding(16.dp)) {
                     Button(
                         onClick = { vm.saveDraft { onClose() } },
@@ -246,7 +263,7 @@ fun ReviewScreen(vm: MainViewModel, onClose: () -> Unit) {
                 OutlinedTextField(
                     value = d.note,
                     onValueChange = vm::setNote,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().focusRequester(noteFocus).keepVisibleWhenFocused(),
                     label = { Text(if (d.photoPath == null) "Cosa hai mangiato?" else "Dettagli per l'AI (facoltativo)") },
                     placeholder = { Text("es. pasta al pomodoro, porzione abbondante, con parmigiano") },
                     minLines = 2,
@@ -472,7 +489,7 @@ private fun SummaryCard(
             OutlinedTextField(
                 value = title,
                 onValueChange = onTitle,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().keepVisibleWhenFocused(),
                 singleLine = true,
                 label = { Text("Nome del pasto", color = Color.White.copy(alpha = 0.8f)) },
                 textStyle = MaterialTheme.typography.titleMedium.copy(color = Color.White),
@@ -579,7 +596,7 @@ private fun ItemCard(
                         singleLine = true,
                         textStyle = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().keepVisibleWhenFocused(),
                     )
                     Text(
                         "${t.kcal.fmt0()} kcal · P ${t.protein.fmt1()} · C ${t.carbs.fmt1()} · G ${t.fat.fmt1()} · Fibre ${t.fiber.fmt1()} g",
@@ -630,7 +647,7 @@ private fun ItemCard(
                         text = v
                         v.replace(",", ".").toDoubleOrNull()?.let(onGrams)
                     },
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp).keepVisibleWhenFocused(),
                     singleLine = true,
                     suffix = { Text("g") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

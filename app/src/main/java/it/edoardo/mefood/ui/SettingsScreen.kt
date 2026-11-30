@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -135,6 +136,7 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenLibra
     Column(
         Modifier
             .statusBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -279,7 +281,7 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenLibra
         }
 
         Text(
-            "MeFood 0.3.0 · le stime dell'AI sono indicative",
+            "MeFood 0.3.1 · le stime dell'AI sono indicative",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -366,7 +368,7 @@ private fun GoalField(label: String, unit: String, value: String, modifier: Modi
         label = { Text(label) },
         suffix = { Text(unit) },
         singleLine = true,
-        modifier = modifier,
+        modifier = modifier.keepVisibleWhenFocused(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         shape = MaterialTheme.shapes.small,
     )
@@ -397,7 +399,7 @@ private fun PctField(label: String, value: String, dayKcal: Int, modifier: Modif
         suffix = { Text("%") },
         supportingText = { Text("≈ ${dayKcal * pct / 100} kcal") },
         singleLine = true,
-        modifier = modifier,
+        modifier = modifier.keepVisibleWhenFocused(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         shape = MaterialTheme.shapes.small,
     )
